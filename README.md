@@ -13,8 +13,6 @@ nginx.conf/
 │   ├── auth.php     # publish authorization callback
 │   ├── index.php    # small HLS player demo
 │   └── site.conf    # optional HTTP server locations for auth and HLS
-├── _install.php.macos.sh  # optional Homebrew setup helper
-├── _restart.php.macos.sh  # optional Homebrew restart helper
 ├── LICENSE.md
 └── README.md
 ```
@@ -28,8 +26,6 @@ Nginx configuration has explicit levels:
 Unlike Apache `.htaccess`, Nginx does not discover configuration in a project's web root. Every file must be included explicitly from active Nginx configuration.
 
 Paths in this repository use common Debian/Ubuntu locations. Nginx package layout, service user, and PHP-FPM endpoint vary on other distributions and macOS.
-
-The macOS scripts preserve the original Homebrew workflow as optional helpers. Review their package names and options against the current Homebrew formulae before running them.
 
 ## System configuration
 
