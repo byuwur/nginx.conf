@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Live TV</title>
+    <link rel="stylesheet" href="/video-js.css">
+    <style>
+        body { margin: 0; background: #111; color: #fff; font-family: sans-serif; }
+        main { width: min(960px, 94vw); margin: 4vh auto; }
+        .video-js { width: 100%; aspect-ratio: 16 / 9; }
+        code { overflow-wrap: anywhere; }
+    </style>
+</head>
+<body>
+    <main>
+        <h1>Live TV</h1>
+        <video class="video-js vjs-big-play-centered" controls playsinline preload="auto" data-setup="{}">
+            <source src="/@RTMP_APP@/@STREAM_NAME@/index.m3u8" type="application/x-mpegURL">
+        </video>
+        <p>Playing <code>/@RTMP_APP@/@STREAM_NAME@/index.m3u8</code></p>
+    </main>
+    <script src="/video.min.js"></script>
+</body>
+</html>

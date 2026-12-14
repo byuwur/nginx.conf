@@ -1,183 +1,118 @@
-# Reusable Nginx configuration
+# Single-channel RTMP and HLS relay
 
-A small set of reusable Nginx configurations for PHP front-controller applications, with optional RTMP ingest and HLS playback.
+Run one independent relay per client on a dedicated Ubuntu 24.04 or 26.04 LTS VPS. One encoder sends H.264 video and AAC audio. NGINX passes the encoded media through at the original resolution, frame rate and bitrate. It also packages the stream as HLS. There is no recording, transcoding, database, dashboard or FFmpeg runtime dependency.
 
-## Files and configuration contexts
+## Deploy a VPS
 
-```text
-nginx.conf/
-├── nginx.conf       # main, events, and http contexts
-├── site.conf        # included inside an HTTP server block
-├── rtmp.conf        # optional main-context RTMP block
-├── rtmp/
-│   ├── auth.php     # publish authorization callback
-│   ├── index.php    # small HLS player demo
-│   └── site.conf    # optional HTTP server locations for auth and HLS
-├── LICENSE.md
-└── README.md
-```
+The target OVHcloud VPS has 2 vCPUs, 4 GB RAM, 40 GB storage, a 500 Mbps connection and a public IPv4 address. Use systemd and Ubuntu's standard package repositories, including Universe.
 
-Nginx configuration has explicit levels:
+**The installer takes over the system NGINX configuration.** It saves the original main file once at `/etc/nginx/nginx.conf.pre-relay`. Existing sites in `sites-enabled` and `conf.d` will no longer load. Keep the checkout outside any web root.
 
-- The system file, commonly `/etc/nginx/nginx.conf`, contains workers, `events {}`, `http {}`, optional `rtmp {}`, and global includes.
-- A virtual host, commonly `/etc/nginx/sites-available/example.com`, contains `listen`, `server_name`, `root`, TLS, and includes reusable server-level configuration.
-- Application configuration such as `site.conf` contains routing, PHP handling, access restrictions, headers, and error handling.
+1. Choose a group name such as `group1`. Create a DNS A record for `group1.live.byuwur.co` pointing directly to this VPS. The listener is IPv4 only. Remove conflicting AAAA records.
+2. Open the required TCP ports below.
+3. From this checkout, run `sudo bash install.sh`. Supply the group name if prompted.
+4. Save the OBS settings from the terminal or run `cat ~/rtmp_credentials` as the same administrator.
 
-Unlike Apache `.htaccess`, Nginx does not discover configuration in a project's web root. Every file must be included explicitly from active Nginx configuration.
-
-Paths in this repository use common Debian/Ubuntu locations. Nginx package layout, service user, and PHP-FPM endpoint vary on other distributions and macOS.
-
-## System configuration
-
-Use `nginx.conf` as a concise reference or install it as the system configuration after checking these values:
-
-- `user www-data` must name the account used by your Nginx package.
-- `/etc/nginx/mime.types`, `/etc/nginx/conf.d`, and `/etc/nginx/sites-enabled` must match the package layout.
-- The system-provided MIME and FastCGI parameter files remain owned and updated by the Nginx package.
-
-RTMP is disabled by default, so the base configuration starts without the RTMP module. Leave the final `include /etc/nginx/rtmp.conf;` commented unless RTMP support is installed and configured.
-
-## Virtual host and PHP SPA
-
-Install `site.conf` somewhere such as `/etc/nginx/snippets/php-spa-site.conf`, then include it inside each applicable site:
-
-```nginx
-server {
-    listen 80;
-    server_name example.com;
-    root /var/www/example/public;
-
-    include /etc/nginx/snippets/php-spa-site.conf;
-}
-```
-
-The reusable file deliberately does not set a domain, document root, TLS certificate, or PHP version. It provides:
-
-- `home.php` as the preferred index and front controller.
-- `try_files $uri $uri/ /home.php?uri=$uri&$args`, preserving the request URI and query string.
-- PHP execution only for scripts that exist.
-- Shared handling for 400, 401, 403, 404, 500, 502, 503, and 504 through `/_error.php?e=$status`.
-- Re-entry protection if the error handler itself fails.
-- Safe `nosniff`, referrer, and framing headers on all response statuses.
-- Blocking for TRACE/TRACK, hidden path segments, sensitive/development files, editor backups, and archives outside approved download directories.
-
-Exact public exceptions are limited to `/robots.txt`, `/ads.txt`, `/app-ads.txt`, `/humans.txt`, `/.well-known/security.txt`, `/manifest.json`, `/.well-known/assetlinks.json`, `/sitemap.xml`, `/sitemap_index.xml`, and `/browserconfig.xml`. `/.well-known/acme-challenge/` is also available for HTTP-01 validation. Arbitrary TXT, JSON, XML, YAML, and Markdown files remain blocked.
-
-Archives are public only below `/downloads/` and `/releases/`, including nested paths. Edit the first archive location in `site.conf` to change that allowlist.
-
-Change the PHP-FPM endpoint in `site.conf` for the target system. The committed TCP example is:
-
-```nginx
-fastcgi_pass 127.0.0.1:9000;
-```
-
-A typical socket alternative is:
-
-```nginx
-fastcgi_pass unix:/run/php/php8.x-fpm.sock;
-```
-
-The socket name is deployment-specific. The configuration uses the package's `/etc/nginx/fastcgi_params` and sets `SCRIPT_FILENAME` to `$document_root$fastcgi_script_name`.
-
-If the error handler is stored somewhere other than `/_error.php`, change the `error_page` URI. For example, a project that exposes SPA.php as a subdirectory may use `/spa.php/_error.php?e=$status`.
-
-## Optional RTMP and HLS
-
-RTMP requires an Nginx build or package containing `nginx-rtmp-module`. Copy `rtmp.conf` to the configured Nginx directory, make these two paths identical, and give the Nginx worker write access:
-
-```nginx
-# rtmp.conf
-hls_path /var/lib/nginx/hls;
-
-# rtmp/site.conf
-alias /var/lib/nginx/hls/;
-```
-
-Enable RTMP from the main context, alongside `http {}` rather than inside it:
-
-```nginx
-include /etc/nginx/rtmp.conf;
-```
-
-Copy the repository's `rtmp/` application files under the streaming virtual host's document root, or adjust `$document_root/rtmp/auth.php` in `rtmp/site.conf`. Include both reusable server files in that host:
-
-```nginx
-server {
-    listen 80;
-    server_name stream.example.com;
-    root /var/www/stream.example.com/public;
-
-    include /etc/nginx/snippets/php-spa-site.conf;
-    include /etc/nginx/snippets/rtmp-site.conf;
-}
-```
-
-`rtmp/site.conf` adds a loopback-only listener on port 8080 for the authorization callback and repeats the PHP-FPM endpoint used by `site.conf`. If that port or endpoint changes, keep `rtmp.conf`, `rtmp/site.conf`, and `site.conf` synchronized. The HLS location serves `.m3u8` and `.ts` with live-stream MIME types and no-cache headers. It does not enable CORS; add `Access-Control-Allow-Origin` only when the player is intentionally hosted on another origin.
-
-Set a long random `RTMP_STREAM_KEY` in the PHP-FPM service or pool environment. PHP-FPM commonly clears its environment, so expose it explicitly in the pool configuration without committing the real value to this repository:
-
-```ini
-env[RTMP_STREAM_KEY] = your-deployment-secret
-```
-
-Restart PHP-FPM after changing its environment. If the variable is absent, the callback fails closed with 503.
-
-Configure an encoder with:
-
-```text
-Server:     rtmp://stream.example.com/tv
-Stream key: live?token=your-deployment-secret
-```
-
-The public stream name is `live`; the token is used only for authorization and is not placed in the HLS path. With `hls_nested on`, viewers use:
-
-```text
-https://stream.example.com/tv/live/index.m3u8
-```
-
-The demo player is available at `/rtmp/?stream=live`. It uses the same-origin HLS URL and a pinned HTTPS Video.js release. Self-host the Video.js assets if the deployment must work without a third-party CDN.
-
-Direct RTMP playback is denied because HLS is the viewer transport. Publishing accepts only POST callbacks, validates the callback fields and stream name, and compares the token with `hash_equals`.
-
-## Optional phpMyAdmin
-
-phpMyAdmin is intentionally not exposed by `site.conf`. A separate loopback-only virtual host avoids silently adding `/phpmyadmin` to every application and keeps its installation path independent:
-
-```nginx
-server {
-    listen 127.0.0.1:8081;
-    server_name _;
-    root /path/to/phpmyadmin;
-    index index.php;
-
-    location / {
-        try_files $uri $uri/ =404;
-    }
-
-    location ~ \.php$ {
-        try_files $uri =404;
-        include /etc/nginx/fastcgi_params;
-        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
-        fastcgi_pass 127.0.0.1:9000;
-    }
-}
-```
-
-Replace the root and PHP-FPM endpoint. Use a private network allowlist, VPN, SSH tunnel, or additional authentication if access must extend beyond the local machine.
-
-## Deployment checks
-
-After installing or changing configuration, run:
+Each server has its own `/etc/stream-relay/.env` and independently generated key. Never copy a filled configuration between clients or put it in Git. To install unattended, provision this root-owned file **only on a new VPS** before running the installer.
 
 ```sh
-sudo nginx -t
-sudo nginx -T
+sudo install -d -m 0700 /etc/stream-relay
+sudo test -e /etc/stream-relay/.env || sudo install -m 0600 .env.example /etc/stream-relay/.env
+sudoedit /etc/stream-relay/.env
+sudo bash install.sh </dev/null
 ```
 
-The first command validates syntax and contexts. The expanded output from the second confirms which files are active and helps detect duplicate `location` blocks. Reload Nginx only after validation succeeds.
+Set `GROUP_NAME`. Leave the key blank. Configuration management can provision the same file without an editor. Missing required answers with closed stdin cause an explicit failure.
 
-Content Security Policy is intentionally omitted because it requires an application-specific audit of scripts, APIs, reCAPTCHA, media, and fonts. HSTS is also deployment-specific and should be enabled only on an HTTPS-only host after its scope and lifetime are understood.
+The installer reuses installed packages and a versioned PHP-FPM socket. It installs missing dependencies through APT. With HLS enabled it downloads the Video.js 8.23.9 files once and verifies their pinned SHA-256 hashes. The player then runs locally. The installer checks IPv4 resolution, PHP, PHP-FPM and the complete NGINX configuration against the installed modules. It checks service state and local endpoints before reporting success. Local checks cannot verify Internet reachability through a provider firewall.
+
+## Firewall
+
+Allow the actual SSH port before enabling [UFW](https://ubuntu.com/server/docs/how-to/security/firewalls/). Keep the SSH session open and test a second connection. Review existing rules and apply matching allowances in any OVHcloud network firewall. This example assumes SSH on 22 and the default relay ports.
+
+```sh
+sudo apt-get install -y ufw
+sudo ufw default deny incoming
+sudo ufw default allow outgoing
+sudo ufw allow 22/tcp
+sudo ufw allow 80/tcp
+sudo ufw allow 1935/tcp
+sudo ufw enable
+sudo ufw status verbose
+```
+
+Keep 8080 private. Port 80 serves HTTP. Use the configured RTMP port for publishing and playback.
+
+## Configuration
+
+[.env.example](.env.example) documents the defaults. Use one unquoted `KEY=value` per line and put comments on their own lines starting with `#`. The installer never sources the file or reads or changes `.bashrc`. It rejects duplicate, unknown and invalid settings. Empty optional fields use the defaults. An explicit `false` stays disabled. Legacy `0` and `1` flags and the earlier `SUBDOMAIN` spelling for `GROUP_NAME` are accepted.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `GROUP_NAME` | Required | DNS prefix, e.g. `group1`. Dotted prefixes work too. |
+| `BASE_DOMAIN` | `live.byuwur.co` | The hostname is `GROUP_NAME.BASE_DOMAIN`. |
+| `RTMP_APP` | `tv` | Single RTMP application and first HLS path component. |
+| `STREAM_NAME` | `stream` | Only permitted stream name. |
+| `RTMP_STREAM_KEY` | Generated | 32 random bytes encoded as 64 hexadecimal characters. Preserve it on updates. |
+| `RTMP_PORT` | `1935` | TCP port from 1024 to 65535, excluding 1936 and 8080. |
+| `RECOMMENDED_BITRATE` | `6000` | Suggested OBS video rate in kbps. |
+| `ENABLE_HLS` | `true` | Generate HLS and serve the player, playlist and segments. |
+| `ENABLE_RTMP_PLAYBACK` | `true` | Allow public RTMP playback. Publishing still requires a key. |
+
+Use 1–64 ASCII letters, digits, underscores or hyphens for the app and stream. The names `tests` and `__tests__` are reserved.
+
+## OBS and playback
+
+In **Settings → Stream**, select **Custom**, leave account authentication off and copy the **OBS Server** and **OBS Stream Key** lines from the credentials file. Use H.264, CBR at 6000 kbps, two-second keyframes and AAC at 128 or 160 kbps. The stream key has the form `stream?token=<private key>`. Keep it out of playback URLs, screenshots and logs. Plain RTMP sends credentials in cleartext.
+
+| Default connection | Example |
+| --- | --- |
+| Plain RTMP server | `rtmp://group1.live.byuwur.co/tv` |
+| Web player | `http://group1.live.byuwur.co/` |
+| RTMP playback | `rtmp://group1.live.byuwur.co/tv/stream` |
+| HLS playback | `http://group1.live.byuwur.co/tv/stream/index.m3u8` |
+
+Plain playback also works by IPv4 at `rtmp://SERVER_IP/tv/stream` and `http://SERVER_IP/tv/stream/index.m3u8`. Viewers need no credentials. There is no viewer quota. Each viewer consumes roughly the full incoming bitrate plus overhead, subject to network, connection and file descriptor capacity.
+
+HLS targets two-second fragments and a ten-second playlist. Keyframe spacing affects latency. Wait a few seconds after publishing. Missing media returns 404. NGINX cleans up old segments under `/var/lib/nginx/hls` automatically, so a short playback window can remain after disconnect.
+
+## Maintenance
+
+Use the same administrator and checkout for maintenance. Back up the private configuration securely.
+
+| Task | Command |
+| --- | --- |
+| Display connection details privately | `cat ~/rtmp_credentials` |
+| Edit settings | `sudoedit /etc/stream-relay/.env` |
+| Reapply without APT | `sudo bash install.sh apply` |
+| Generate a new publishing key | `sudo bash install.sh rotate-key` |
+| Update the checkout and install missing packages | `git pull --ff-only && sudo bash install.sh` |
+| Validate the installed configuration | `sudo nginx -t` |
+| Check NGINX and PHP-FPM | `systemctl status nginx 'php*-fpm.service'` |
+| Inspect rejected publishes | `sudo tail -n 30 /var/log/nginx/error.log` |
+
+Reapplying preserves the key. Rotation changes authorization on the next publish and leaves an active stream connected. Replace the OBS key before reconnecting. If enabling a feature requires missing packages, run the full installer.
+
+## Security and limits
+
+- The environment directory is root-only (`0700`) and the environment file is `root:root` (`0600`). Each successful run refreshes the invoking administrator's `~/rtmp_credentials` (`0600`), including under sudo. The terminal shows the same summary. Redirected output hides the key. PHP receives only a SHA-256 digest and checks it with `hash_equals`. Keep access logging off and error logging at `warn` or higher.
+- The public root is `/var/www/rtmp-relay`. Only the player and its two static dependencies are installed there. The public server never executes PHP. The only FastCGI entry point is `/rtmp/auth.php` on `127.0.0.1:8080`. That listener also owns `/stat`. Local processes can access it, so use a dedicated, trusted host.
+- [nginx.conf](nginx.conf) applies the public security rules before media routing, including when HLS is disabled. It disables listing and symlinks, rejects TRACE and TRACK, and blocks hidden paths, nested test directories, PHP, configuration, credentials, backups, databases, build files and project documentation. Forbidden files normally return 403. Unmatched paths return 404. NGINX rejects TRACE with 405. The [response headers](https://nginx.org/en/docs/http/ngx_http_headers_module.html#add_header) apply to successes, redirects and errors. Keep child locations free of overriding `add_header` directives and [location shortcuts](https://nginx.org/en/docs/http/ngx_http_core_module.html#location) that skip the checks.
+- Public exceptions are root `robots.txt`, `ads.txt`, `app-ads.txt`, `humans.txt`, `security.txt`, `manifest.json`, `assetlinks.json`, `sitemap.xml`, `sitemap_index.xml` and `browserconfig.xml`. Under `/.well-known/` only `security.txt`, `assetlinks.json` and individual ACME tokens are served. Only selected stylesheets, scripts, images and fonts are served under `/.public/`. Archives are allowed only under `/downloads/` and `/releases/`. Publish only trusted files there.
+- One NGINX worker owns one live application and stream. The RTMP module rejects a second publisher without displacing the first and frees the slot on disconnect. Keep `worker_processes 1`. A graceful reload can overlap old and new workers. The per-connection `max_streams` setting cannot enforce global exclusivity.
+
+## Integration tests
+
+Use an idle, disposable installation with both playback modes enabled and a throwaway key. The HTTP suite creates temporary public fixtures. The media suite passes the test key to an encoder process. FFmpeg is needed only for this test.
+
+```sh
+sudo bash tests/http.sh
+sudo apt-get install -y --no-install-recommends ffmpeg
+sudo bash tests/relay.sh
+```
+
+These tests cover permitted and forbidden files, encoded paths, ACME, response headers, internal endpoints, invalid credentials, alternative stream names, duplicate fields, competing publishers, simultaneous RTMP and HLS viewers, media types and reconnection.
 
 ## License
 
-MIT (c) Andres Trujillo [Mateus] byUwUr
+[MIT](LICENSE.md) (c) Andrés Trujillo [Mateus] byUwUr

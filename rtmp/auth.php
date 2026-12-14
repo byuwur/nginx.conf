@@ -1,35 +1,42 @@
 <?php
+
 declare(strict_types=1);
 
-function respond(int $status): void
+function reject(int $status, string $reason): never
 {
-    http_response_code($status);
-    exit;
+  error_log("Publish rejected: $reason");
+  http_response_code($status);
+  exit;
 }
 
 if (($_SERVER["REQUEST_METHOD"] ?? "") !== "POST") {
-    header("Allow: POST");
-    respond(405);
+  header("Allow: POST");
+  reject(405, "expected POST");
 }
 
-$expected = getenv("RTMP_STREAM_KEY");
-if (!is_string($expected) || $expected === "") {
-    respond(503);
+$config = require __DIR__ . "/config.php";
+
+// nginx-rtmp appends the encoder's arguments after its own fields.
+// PHP's $_POST would let a second name override the actual stream name.
+$fields = [];
+foreach (explode("&", file_get_contents("php://input")) as $pair) {
+  [$key, $value] = array_pad(explode("=", $pair, 2), 2, "");
+  if (isset($fields[$key])) {
+    reject(400, "duplicate field");
+  }
+  $fields[$key] = $value;
 }
 
-$name = $_POST["name"] ?? null;
-$token = $_POST["token"] ?? null;
 if (
-    ($_POST["call"] ?? null) !== "publish"
-    || !is_string($name)
-    || preg_match('/\A[a-zA-Z0-9_-]{1,64}\z/', $name) !== 1
-    || !is_string($token)
+  ($fields["call"] ?? "") !== "publish"
+  || ($fields["app"] ?? "") !== $config["app"]
+  || ($fields["name"] ?? "") !== $config["stream"]
 ) {
-    respond(400);
+  reject(403, "invalid application or stream name");
 }
 
-if (!hash_equals($expected, $token)) {
-    respond(403);
+if (!hash_equals($config["key_hash"], hash("sha256", $fields["token"] ?? ""))) {
+  reject(403, "invalid stream key");
 }
 
-respond(204);
+http_response_code(204);

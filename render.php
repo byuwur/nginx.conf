@@ -20,18 +20,75 @@ $host = $config["HOST"];
 $app = $config["RTMP_APP"];
 $name = $config["STREAM_NAME"];
 $port = $config["RTMP_PORT"];
+$hls = $config["ENABLE_HLS"] === "true";
+$play = $config["ENABLE_RTMP_PLAYBACK"] === "true";
 writeFile("$stage/settings", "$host $port\n");
 
 // Only the digest goes into PHP. NGINX and systemd receive no credentials.
 $values = [
+    "@HOST@" => $host,
+    "@FPM@" => $fpm,
     "@RTMP_APP@" => $app,
     "@STREAM_NAME@" => $name,
+    "@RTMP_PORT@" => $port,
+    "@PLAY@" => $play ? "allow" : "deny",
+    "@HLS@" => $hls ? "on" : "off",
     "@KEY_HASH@" => hash("sha256", $config["RTMP_STREAM_KEY"])
 ];
 $templates = [
+    "nginx.conf" => "nginx.conf",
+    "relay/site.conf" => "site.conf",
+    "relay/local.conf" => "rtmp/site.conf",
+    "relay/rtmp.conf" => "rtmp.conf",
+    "relay/hls.conf" => $hls ? "rtmp/hls.conf" : null,
     "config.php" => "rtmp/config.php.in",
+    "index.html" => "rtmp/index.html"
 ];
 foreach ($templates as $target => $source) {
     $text = $source ? strtr(file_get_contents(__DIR__ . "/$source"), $values) : "";
     writeFile("$stage/$target", $text);
 }
+
+$rtmp = "rtmp://$host" . ($port === "1935" ? "" : ":$port") . "/$app";
+$summary = <<<TEXT
+==================================================
+              RTMP RELAY SERVER
+==================================================
+
+Status: Online
+Hostname: $host
+
+PUBLISH YOUR LIVE STREAM
+
+OBS Server:
+$rtmp
+
+OBS Stream Key:
+$name?token={$config["RTMP_STREAM_KEY"]}
+
+TEXT;
+if ($hls) {
+    $summary .= "\nWATCH ONLINE\n\nhttp://$host/\n";
+}
+if ($play) {
+    $summary .= "\nDIRECT PLAYBACK — OBS / VLC\n\n$rtmp/$name\n";
+}
+if ($hls) {
+    $summary .= "\nHLS PLAYBACK\n\nhttp://$host/$app/$name/index.m3u8\n";
+}
+$viewers = $hls || $play ? "Unrestricted" : "Playback disabled";
+$summary .= <<<TEXT
+
+SERVER LIMITS
+
+Simultaneous publishers: 1
+Simultaneous viewers: $viewers
+Recommended video bitrate: {$config["RECOMMENDED_BITRATE"]} kbps
+
+Credentials saved to:
+$credentials
+
+==================================================
+
+TEXT;
+writeFile("$stage/credentials", $summary);

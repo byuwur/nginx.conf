@@ -1,0 +1,99 @@
+#!/bin/bash
+# Run only on an idle test installation with a disposable key.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# shellcheck disable=SC2016
+read -r app name port token < <(php -r '
+    require "environment.php";
+    $c = readEnvironment(file_get_contents("/etc/stream-relay/.env"));
+    echo $c["RTMP_APP"], " ", $c["STREAM_NAME"], " ", $c["RTMP_PORT"], " ", $c["RTMP_STREAM_KEY"], PHP_EOL;
+')
+rtmp=rtmp://127.0.0.1:$port
+hls=http://127.0.0.1/$app/$name/index.m3u8
+key="$app/$name?token=$token"
+
+fail() {
+    echo "FAIL: $1" >&2
+    exit 1
+}
+
+trap 'jobs -pr | xargs -r kill 2>/dev/null || true; wait' EXIT
+
+stats() {
+    # shellcheck disable=SC2016
+    curl -fsS --max-time 2 http://127.0.0.1:8080/stat |
+        php -r '$xml = simplexml_load_string(stream_get_contents(STDIN));
+            $stream = $xml->server->application->live->stream;
+            echo $stream->xpath("client[publishing]/id")[0] ?? "-", " ", (int) $stream->nclients;'
+}
+
+# Run in a subshell so the job PID controls the encoder. Suppress URLs in errors.
+publish() {
+    exec timeout 40 ffmpeg -nostdin -loglevel quiet -re \
+        -f lavfi -i testsrc2=size=640x360:rate=25 -f lavfi -i sine=sample_rate=48000 \
+        -c:v libx264 -preset ultrafast -tune zerolatency -g 50 -x264-params filler=1 \
+        -b:v "${2}k" -minrate "${2}k" -maxrate "${2}k" -bufsize "${2}k" \
+        -c:a aac -b:a 128k -t "$3" -f flv "$rtmp/$1"
+}
+
+reject() {
+    if (publish "$1" 1000 2); then
+        fail "accepted $2"
+    elif [[ $? == 124 ]]; then
+        fail "timed out testing $2"
+    fi
+}
+
+view() {
+    exec timeout 18 ffmpeg -nostdin -loglevel error -i "$1" -t 4 \
+        -map 0:v -map 0:a -c copy -abort_on empty_output_stream -f null -
+}
+
+nginx -t
+[[ $(stats) == "- 0" ]] || fail "relay already in use"
+[[ $(curl -sS -o /dev/null -w '%{http_code}' "${hls%/*}/0.ts") == 404 ]] || fail "missing HLS media"
+reject "$app/$name" "missing credentials"
+reject "$app/$name?token=invalid" "invalid credentials"
+reject "x$app/$name?token=$token" "alternative application"
+reject "$app/x$name?token=$token" "alternative stream name"
+reject "$app/x$name?name=$name&token=$token" "overridden stream name"
+echo "PASS credentials and fixed application and stream name"
+
+publish "$key" 6000 35 &
+first=$!
+sleep 3
+read -r id count <<< "$(stats)"
+[[ $id != - && $count == 1 ]] || fail "first publisher did not start"
+reject "$key" "second publisher"
+[[ $(stats) == "$id 1" ]] || fail "original publisher displaced"
+
+view "$rtmp/$app/$name" & a=$!
+view "$rtmp/$app/$name" & b=$!
+view "$hls" & c=$!
+sleep 2
+[[ $(stats) == "$id 3" ]] || fail "two simultaneous RTMP viewers"
+for viewer in "$a" "$b" "$c"; do
+    wait "$viewer" || fail "audio/video playback"
+done
+[[ $(stats) == "$id 1" ]] || fail "viewer disconnect affected publisher"
+playlist=$(curl -fsS "$hls")
+[[ $playlist == *'#EXTINF:2.'* && $playlist != *"$token"* ]] || fail "HLS fragments or token leak"
+[[ $(curl -fsS http://127.0.0.1:8080/stat) != *"$token"* ]] || fail "token in statistics"
+part=$(grep -m1 -E '^[0-9]+\.ts$' <<< "$playlist")
+for url in "$hls" "${hls%/*}/$part"; do
+    headers=$(curl -fsSI "$url")
+    type=video/mp2t
+    if [[ $url == "$hls" ]]; then type=application/vnd.apple.mpegurl; fi
+    for header in "Content-Type: $type" "X-Content-Type-Options: nosniff" \
+                  "X-Frame-Options: SAMEORIGIN" "Referrer-Policy: strict-origin-when-cross-origin"; do
+        grep -Fqi "$header" <<< "$headers" || fail "missing $header on $url"
+    done
+done
+echo "PASS simultaneous publishers and concurrent RTMP/HLS playback"
+
+kill "$first"
+wait "$first" || true
+[[ $(stats) == "- 0" ]] || fail "publisher did not disconnect"
+(publish "$key" 1000 3) || fail "reconnect after publisher disconnect"
+echo "PASS disconnect and reconnection"
