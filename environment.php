@@ -43,6 +43,18 @@ function environment(string $stage, bool $rotate): array
     $text = file_exists($path) ? file_get_contents($path) : $example;
     $text = preg_replace('/^[ \t]*SUBDOMAIN=/m', 'GROUP_NAME=', $text);
     $current = readEnvironment($text);
+    $legacy = "/etc/rtmp-relay/relay.ini";
+    if (!file_exists($path) && is_file($legacy)) {
+        $old = @parse_ini_file($legacy, false, INI_SCANNER_RAW);
+        if (!$old) {
+            fail("Cannot read $legacy");
+        }
+        $aliases = ["stream_key" => "RTMP_STREAM_KEY", "warning_kbps" => "WARNING_BITRATE",
+            "maximum_kbps" => "MAX_BITRATE", "sustain_seconds" => "BITRATE_GRACE_SECONDS"];
+        foreach ($old as $key => $value) {
+            $current[$aliases[$key] ?? $key] = $value;
+        }
+    }
     if (array_diff_key($current, $defaults)) {
         fail("Unknown configuration variable. Compare $path with .env.example.");
     }
@@ -64,7 +76,7 @@ function environment(string $stage, bool $rotate): array
         || $config["BITRATE_GRACE_SECONDS"] % $config["BITRATE_CHECK_INTERVAL"] !== 0) {
         fail("Check bitrate limits and use a grace period divisible by BITRATE_CHECK_INTERVAL.");
     }
-    foreach (["ENABLE_HLS", "ENABLE_RTMP_PLAYBACK"] as $key) {
+    foreach (["ENABLE_HLS", "ENABLE_RTMP_PLAYBACK", "ENABLE_HTTPS", "ENABLE_RTMPS"] as $key) {
         $config[$key] = match ($config[$key]) {
             "1", "true" => "true",
             "0", "false" => "false",
@@ -92,6 +104,10 @@ function environment(string $stage, bool $rotate): array
         || !filter_var($base, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) {
         fail("Invalid BASE_DOMAIN");
     }
+    $email = $config["CERTBOT_EMAIL"];
+    if ($email !== "" && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        fail("Invalid CERTBOT_EMAIL");
+    }
     if ($config["GROUP_NAME"] === "") {
         $config["GROUP_NAME"] = prompt("Group name under $base (example: group1)");
     }
@@ -99,6 +115,16 @@ function environment(string $stage, bool $rotate): array
     if (!filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) {
         fail("Invalid GROUP_NAME or hostname");
     }
+    if (($config["ENABLE_HTTPS"] === "true" || $config["ENABLE_RTMPS"] === "true")
+        && $email === "" && !is_file("/etc/letsencrypt/live/$host/fullchain.pem")
+        && !glob("/etc/letsencrypt/accounts/acme-v02.api.letsencrypt.org/directory/*/regr.json")) {
+        $email = prompt("Let's Encrypt registration email (example: admin@$base)");
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL) || preg_match('/\s/', $email)) {
+            fail("Invalid CERTBOT_EMAIL");
+        }
+        $config["CERTBOT_EMAIL"] = $email;
+    }
+
     // Keep local comments and ordering. Append any new settings when upgrading.
     $missing = $defaults;
     $text = preg_replace_callback('/^[ \t]*([A-Z_]+)=.*$/m', function ($m) use ($config, &$missing) {

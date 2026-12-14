@@ -9,8 +9,8 @@ The target OVHcloud VPS has 2 vCPUs, 4 GB RAM, 40 GB storage, a 500 Mbps connect
 **The installer takes over the system NGINX configuration.** It saves the original main file once at `/etc/nginx/nginx.conf.pre-relay`. Existing sites in `sites-enabled` and `conf.d` will no longer load. Keep the checkout outside any web root.
 
 1. Choose a group name such as `group1`. Create a DNS A record for `group1.live.byuwur.co` pointing directly to this VPS. The listener is IPv4 only. Remove conflicting AAAA records.
-2. Open the required TCP ports below.
-3. From this checkout, run `sudo bash install.sh`. Supply the group name if prompted.
+2. Open the required TCP ports below, including TCP 80 for Let's Encrypt.
+3. From this checkout, run `sudo bash install.sh`. Supply the group name and a certificate registration email if prompted. Enabling TLS accepts the Let's Encrypt subscriber agreement.
 4. Save the OBS settings from the terminal or run `cat ~/rtmp_credentials` as the same administrator.
 
 Each server has its own `/etc/stream-relay/.env` and independently generated key. Never copy a filled configuration between clients or put it in Git. To install unattended, provision this root-owned file **only on a new VPS** before running the installer.
@@ -22,13 +22,13 @@ sudoedit /etc/stream-relay/.env
 sudo bash install.sh </dev/null
 ```
 
-Set `GROUP_NAME`. Leave the key blank. Configuration management can provision the same file without an editor. Missing required answers with closed stdin cause an explicit failure.
+Set `GROUP_NAME` and, for a new TLS account, `CERTBOT_EMAIL`. Leave the key blank. Configuration management can provision the same file without an editor. Missing required answers with closed stdin cause an explicit failure.
 
-The installer reuses installed packages and a versioned PHP-FPM socket. It installs missing dependencies through APT. With HLS enabled it downloads the Video.js 8.23.9 files once and verifies their pinned SHA-256 hashes. The player then runs locally. The installer checks IPv4 resolution, PHP, PHP-FPM, the systemd unit and the complete NGINX configuration against the installed modules. It checks service state and local endpoints before reporting success. Local checks cannot verify Internet reachability through a provider firewall.
+The installer reuses installed packages and a versioned PHP-FPM socket. It installs missing dependencies through APT. With HLS enabled it downloads the Video.js 8.23.9 files once and verifies their pinned SHA-256 hashes. The player then runs locally. The installer checks IPv4 resolution, PHP, PHP-FPM, the systemd unit and the complete NGINX configuration against the installed modules. It checks service state, local endpoints and enabled TLS listeners before reporting success. Local checks cannot verify Internet reachability through a provider firewall.
 
 ## Firewall
 
-Allow the actual SSH port before enabling [UFW](https://ubuntu.com/server/docs/how-to/security/firewalls/). Keep the SSH session open and test a second connection. Review existing rules and apply matching allowances in any OVHcloud network firewall. This example assumes SSH on 22 and the default relay ports.
+Allow the actual SSH port before enabling [UFW](https://ubuntu.com/server/docs/how-to/security/firewalls/). Keep the SSH session open and test a second connection. Review existing rules and apply matching allowances in any OVHcloud network firewall. This example assumes SSH on 22 and all default relay features.
 
 ```sh
 sudo apt-get install -y ufw
@@ -36,12 +36,14 @@ sudo ufw default deny incoming
 sudo ufw default allow outgoing
 sudo ufw allow 22/tcp
 sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
 sudo ufw allow 1935/tcp
+sudo ufw allow 1936/tcp
 sudo ufw enable
 sudo ufw status verbose
 ```
 
-Keep 8080 private. Port 80 serves HTTP. Use the configured RTMP port for publishing and playback.
+Keep 8080 private. Port 80 serves HTTP and ACME challenges, 443 serves HTTPS, `RTMP_PORT` serves plain RTMP and 1936 serves RTMPS. Omit unused ports. If all publishers use RTMPS and public RTMP playback is disabled, the plain RTMP port can stay closed externally. The TLS proxy still uses it on loopback.
 
 ## Configuration
 
@@ -62,19 +64,25 @@ Keep 8080 private. Port 80 serves HTTP. Use the configured RTMP port for publish
 | `BITRATE_CHECK_INTERVAL` | `5` | Seconds between incoming byte counter samples. |
 | `ENABLE_HLS` | `true` | Generate HLS and serve the player, playlist and segments. |
 | `ENABLE_RTMP_PLAYBACK` | `true` | Allow public RTMP playback. Publishing still requires a key. |
+| `ENABLE_HTTPS` | `true` | Enable HTTPS and prefer it for the player and HLS. HTTP stays available. |
+| `ENABLE_RTMPS` | `true` | Enable the [NGINX stream TLS proxy](https://nginx.org/en/docs/stream/ngx_stream_ssl_module.html) and prefer it for OBS. |
+| `CERTBOT_EMAIL` | Empty | Registration email for a new Let's Encrypt account when either TLS listener is enabled. |
 
 Use 1–64 ASCII letters, digits, underscores or hyphens for the app and stream. The names `tests` and `__tests__` are reserved. Use positive integer rates and durations. Set the warning below the maximum, the recommendation at or below the maximum and the grace period to a multiple of the check interval.
 
+On an upgrade without a private `.env`, the installer imports an existing `/etc/rtmp-relay/relay.ini` and preserves its key. Keep that legacy copy protected until you retire it. Subsequent runs use only `/etc/stream-relay/.env`.
+
 ## OBS and playback
 
-In **Settings → Stream**, select **Custom**, leave account authentication off and copy the **OBS Server** and **OBS Stream Key** lines from the credentials file. Use H.264, CBR at 6000 kbps, two-second keyframes and AAC at 128 or 160 kbps. The stream key has the form `stream?token=<private key>`. Keep it out of playback URLs, screenshots and logs. Plain RTMP sends credentials in cleartext.
+In **Settings → Stream**, select **Custom**, leave account authentication off and copy the **OBS Server** and **OBS Stream Key** lines from the credentials file. Use H.264, CBR at 6000 kbps, two-second keyframes and AAC at 128 or 160 kbps. The stream key has the form `stream?token=<private key>`. Keep it out of playback URLs, screenshots and logs. Plain RTMP sends credentials in cleartext. Prefer RTMPS.
 
 | Default connection | Example |
 | --- | --- |
+| OBS server | `rtmps://group1.live.byuwur.co:1936/tv` |
 | Plain RTMP server | `rtmp://group1.live.byuwur.co/tv` |
-| Web player | `http://group1.live.byuwur.co/` |
+| Web player | `https://group1.live.byuwur.co/` |
 | RTMP playback | `rtmp://group1.live.byuwur.co/tv/stream` |
-| HLS playback | `http://group1.live.byuwur.co/tv/stream/index.m3u8` |
+| HLS playback | `https://group1.live.byuwur.co/tv/stream/index.m3u8` |
 
 Plain playback also works by IPv4 at `rtmp://SERVER_IP/tv/stream` and `http://SERVER_IP/tv/stream/index.m3u8`. Viewers need no credentials. There is no viewer quota. Each viewer consumes roughly the full incoming bitrate plus overhead, subject to network, connection and file descriptor capacity.
 
@@ -95,14 +103,17 @@ Use the same administrator and checkout for maintenance. Back up the private con
 | Check NGINX, the monitor and its PHP-FPM dependency | `systemctl status nginx rtmp-relay 'php*-fpm.service'` |
 | Inspect bitrate warnings and drops | `sudo journalctl -u rtmp-relay -n 30 --no-pager` |
 | Inspect rejected publishes | `sudo tail -n 30 /var/log/nginx/error.log` |
+| Check TLS renewal | `systemctl status certbot.timer` and `sudo certbot renew --dry-run` |
 
 Reapplying preserves the key. Rotation changes authorization on the next publish and leaves an active stream connected. Replace the OBS key before reconnecting. If enabling a feature requires missing packages, run the full installer.
+
+For either TLS feature, Certbot requests one certificate per hostname using [HTTP-01 webroot validation](https://eff-certbot.readthedocs.io/en/stable/using.html#webroot). The systemd timer runs [automatic renewal](https://eff-certbot.readthedocs.io/en/stable/using.html#renewing-certificates). The deploy hook validates NGINX and restarts it only for the certificate used by this relay. It leaves unrelated services running. A changed NGINX configuration or a certificate restart disconnects active clients. Schedule configuration changes between broadcasts and enable automatic reconnection in OBS.
 
 ## Security and limits
 
 - The environment directory is root-only (`0700`) and the environment file is `root:root` (`0600`). Each successful run refreshes the invoking administrator's `~/rtmp_credentials` (`0600`), including under sudo. The terminal shows the same summary. Redirected output hides the key. PHP receives only a SHA-256 digest and checks it with `hash_equals`. Keep access logging off and error logging at `warn` or higher.
 - The public root is `/var/www/rtmp-relay`. Only the player and its two static dependencies are installed there. The public server never executes PHP. The only FastCGI entry point is `/rtmp/auth.php` on `127.0.0.1:8080`. That listener also owns `/stat` and `/control/drop/publisher`. Local processes can access it, so use a dedicated, trusted host.
-- [nginx.conf](nginx.conf) applies the public security rules before media routing, including when HLS is disabled. It disables listing and symlinks, rejects TRACE and TRACK, and blocks hidden paths, nested test directories, PHP, configuration, credentials, backups, databases, build files and project documentation. Forbidden files normally return 403. Unmatched paths return 404. NGINX rejects TRACE with 405. The [response headers](https://nginx.org/en/docs/http/ngx_http_headers_module.html#add_header) apply to successes, redirects and errors. Keep child locations free of overriding `add_header` directives and [location shortcuts](https://nginx.org/en/docs/http/ngx_http_core_module.html#location) that skip the checks.
+- [nginx.conf](nginx.conf) applies the public security rules before media routing, including during HTTP-01 setup and when HLS is disabled. It disables listing and symlinks, rejects TRACE and TRACK, and blocks hidden paths, nested test directories, PHP, configuration, credentials, backups, databases, build files and project documentation. Forbidden files normally return 403. Unmatched paths return 404. NGINX rejects TRACE with 405. The [response headers](https://nginx.org/en/docs/http/ngx_http_headers_module.html#add_header) apply to successes, redirects and errors. Keep child locations free of overriding `add_header` directives and [location shortcuts](https://nginx.org/en/docs/http/ngx_http_core_module.html#location) that skip the checks.
 - Public exceptions are root `robots.txt`, `ads.txt`, `app-ads.txt`, `humans.txt`, `security.txt`, `manifest.json`, `assetlinks.json`, `sitemap.xml`, `sitemap_index.xml` and `browserconfig.xml`. Under `/.well-known/` only `security.txt`, `assetlinks.json` and individual ACME tokens are served. Only selected stylesheets, scripts, images and fonts are served under `/.public/`. Archives are allowed only under `/downloads/` and `/releases/`. Publish only trusted files there.
 - One NGINX worker owns one live application and stream. The RTMP module rejects a second publisher without displacing the first and frees the slot on disconnect. Keep `worker_processes 1`. A graceful reload can overlap old and new workers. The per-connection `max_streams` setting cannot enforce global exclusivity.
 - The PHP CLI monitor calculates incoming kbps from the difference in native per-stream byte counters and actual elapsed time. Viewer traffic is excluded. Three consecutive over-limit intervals trigger a drop by publisher client ID at the defaults. The first sample establishes a baseline, so detection can take one extra interval. A reconnect, worker change, counter reset, missed sample or in-limit interval clears the accumulated duration. Enforcement pauses if the monitor or statistics endpoint is unavailable. systemd restarts a failed monitor.

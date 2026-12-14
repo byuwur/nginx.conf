@@ -22,7 +22,9 @@ $name = $config["STREAM_NAME"];
 $port = $config["RTMP_PORT"];
 $hls = $config["ENABLE_HLS"] === "true";
 $play = $config["ENABLE_RTMP_PLAYBACK"] === "true";
-writeFile("$stage/settings", "$host $port\n");
+$https = $config["ENABLE_HTTPS"] === "true";
+$rtmps = $config["ENABLE_RTMPS"] === "true";
+writeFile("$stage/settings", "$host $port {$config['CERTBOT_EMAIL']}\n");
 
 // Only the digest goes into PHP. NGINX and systemd receive no credentials.
 $values = [
@@ -44,6 +46,8 @@ $templates = [
     "relay/local.conf" => "rtmp/site.conf",
     "relay/rtmp.conf" => "rtmp.conf",
     "relay/hls.conf" => $hls ? "rtmp/hls.conf" : null,
+    "relay/https.conf" => $https ? "tls/https.conf" : null,
+    "relay/rtmps.conf" => $rtmps ? "tls/rtmps.conf" : null,
     "rtmp-relay.service" => "rtmp-relay.service",
     "config.php" => "rtmp/config.php.in",
     "index.html" => "rtmp/index.html"
@@ -54,6 +58,8 @@ foreach ($templates as $target => $source) {
 }
 
 $rtmp = "rtmp://$host" . ($port === "1935" ? "" : ":$port") . "/$app";
+$web = ($https ? "https" : "http") . "://$host";
+$server = $rtmps ? "rtmps://$host:1936/$app" : $rtmp;
 $summary = <<<TEXT
 ==================================================
               RTMP RELAY SERVER
@@ -65,20 +71,23 @@ Hostname: $host
 PUBLISH YOUR LIVE STREAM
 
 OBS Server:
-$rtmp
+$server
 
 OBS Stream Key:
 $name?token={$config["RTMP_STREAM_KEY"]}
 
 TEXT;
+if ($rtmps) {
+    $summary .= "\nUnencrypted RTMP server:\n$rtmp\n";
+}
 if ($hls) {
-    $summary .= "\nWATCH ONLINE\n\nhttp://$host/\n";
+    $summary .= "\nWATCH ONLINE\n\n$web/\n";
 }
 if ($play) {
     $summary .= "\nDIRECT PLAYBACK — OBS / VLC\n\n$rtmp/$name\n";
 }
 if ($hls) {
-    $summary .= "\nHLS PLAYBACK\n\nhttp://$host/$app/$name/index.m3u8\n";
+    $summary .= "\nHLS PLAYBACK\n\n$web/$app/$name/index.m3u8\n";
 }
 $viewers = $hls || $play ? "Unrestricted" : "Playback disabled";
 $summary .= <<<TEXT

@@ -29,6 +29,9 @@ install -d -m 0700 -o root -g root /etc/stream-relay
 if [[ -e $config ]]; then
     chown root:root "$config"
     chmod 0600 "$config"
+elif [[ -f /etc/rtmp-relay/relay.ini ]]; then
+    chown root:root /etc/rtmp-relay/relay.ini
+    chmod 0600 /etc/rtmp-relay/relay.ini
 fi
 
 # Versioned PHP packages also work without the distribution metapackages.
@@ -78,7 +81,7 @@ fpm=php$version-fpm
 "/usr/sbin/php-fpm$version" -t
 
 php render.php "$stage" "$action" "$fpm" "$credentials"
-read -r host port < "$stage/settings"
+read -r host port email < "$stage/settings"
 if [[ ! -f $config ]]; then
     install -m 0600 "$stage/.env" "$config"
 fi
@@ -120,6 +123,36 @@ if [[ ! -e /etc/nginx/nginx.conf.pre-relay ]]; then
 fi
 
 services=("$fpm" nginx rtmp-relay.service)
+if [[ -s $stage/relay/https.conf || -s $stage/relay/rtmps.conf ]]; then
+    packages=(certbot openssl)
+    if [[ -s $stage/relay/rtmps.conf ]]; then
+        packages+=(libnginx-mod-stream)
+    fi
+    ensure_packages "${packages[@]}"
+    live=/etc/letsencrypt/live/$host
+    if [[ ! -s $live/fullchain.pem || ! -s $live/privkey.pem ]]; then
+        # Serve HTTP-01 from the protected webroot, including on first install.
+        if [[ ! -f /etc/nginx/relay/site.conf ]]; then
+            mkdir -p "$stage/bootstrap/relay"
+            cp nginx.conf "$stage/bootstrap/"
+            cp "$stage/relay/site.conf" "$stage/bootstrap/relay/"
+            touch "$stage"/bootstrap/relay/{local,rtmp,rtmps,https,hls}.conf
+            install_nginx "$stage/bootstrap"
+        else
+            nginx -t
+            systemctl start nginx
+        fi
+        options=()
+        if [[ -n $email ]]; then options+=(--email "$email"); fi
+        certbot certonly --non-interactive --agree-tos --webroot -w "$web" --preferred-challenges http \
+            --cert-name "$host" -d "$host" "${options[@]}"
+    fi
+    openssl verify -verify_hostname "$host" -untrusted "$live/chain.pem" "$live/cert.pem"
+    install -Dm 0755 tls/renew.sh /etc/letsencrypt/renewal-hooks/deploy/rtmp-relay
+    systemctl enable --now certbot.timer
+    services+=(certbot.timer)
+fi
+
 nginx -t -c "$stage/nginx.conf"
 expected=404
 if [[ -s $stage/relay/hls.conf ]]; then
@@ -163,6 +196,13 @@ probe 403 http://127.0.0.1:8080/rtmp/auth.php -d 'call=publish'
 probe "$expected" http://127.0.0.1/
 # shellcheck disable=SC2016
 php -r 'exit(@fsockopen("127.0.0.1", (int) $argv[1]) ? 0 : 1);' "$port" || fail "RTMP port $port is unavailable."
+if [[ -s $stage/relay/https.conf ]]; then
+    probe "$expected" "https://$host/" --resolve "$host:443:127.0.0.1"
+fi
+if [[ -s $stage/relay/rtmps.conf ]]; then
+    timeout 5 openssl s_client -connect 127.0.0.1:1936 -servername "$host" \
+        -verify_hostname "$host" -verify_return_error </dev/null >/dev/null || fail "RTMPS TLS check failed."
+fi
 
 # Write as the administrator so even a symlink in their home cannot redirect a root write.
 # shellcheck disable=SC2016

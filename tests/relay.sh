@@ -108,5 +108,8 @@ elapsed=$((SECONDS - start))
 log=$(journalctl -u rtmp-relay --no-pager -o cat -n 10)
 [[ $log == *"Publisher $next warning"* && $log == *"Dropped publisher $next:"* ]] || fail "missing bitrate logs"
 [[ $(stats) == "- 0" ]] || fail "over-limit publisher still connected"
+if [[ -s /etc/nginx/relay/rtmps.conf ]]; then
+    rtmp=rtmps://127.0.0.1:1936
+fi
 (publish "$key" 1000 3) || fail "reconnect after bitrate rejection"
 echo "PASS disconnect, sustained bitrate enforcement and reconnection"
