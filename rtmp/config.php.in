@@ -1,0 +1,8 @@
+<?php
+declare(strict_types=1);
+
+return [
+    "app" => "@RTMP_APP@",
+    "stream" => "@STREAM_NAME@",
+    "key_hash" => "@KEY_HASH@"
+];
