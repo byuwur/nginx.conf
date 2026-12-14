@@ -1,0 +1,82 @@
+# File: .gitignore
+# Desc: Defines the local files and build outputs excluded from Git.
+# Deps: Git.
+# Copyright (c) 2026 Andrés Trujillo [Mateus] byUwUr
+
+# ===== ENVIRONMENT AND CREDENTIALS =====
+*.env*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+rtmp_credentials
+
+# ===== UPLOADS =====
+assets/
+uploads/
+
+# ===== DEPENDENCIES =====
+*.lock
+!composer.lock
+!yarn.lock
+*.phar
+vendor/
+node_modules/
+modules/
+module/
+plugin/
+plugins/
+
+# ===== BUILD =====
+dist/
+build/
+bin/
+.cache/
+cache/
+*.cache
+*.tsbuildinfo
+
+# ===== OS =====
+.DS_Store
+Thumbs.db
+ehthumbs.db
+desktop.ini
+Icon?
+
+# ===== IDE =====
+.vscode/
+.idea/
+*.sublime-workspace
+*.sublime-project
+
+# ===== LOGS AND TEMPORARY FILES =====
+*.log
+*.tmp
+*.temp
+*.bak
+*.backup
+*.old
+*.swp
+*.swo
+*~
+
+# ===== DATABASE =====
+*.sql
+!**/migrations/**/*.sql
+*.sqlite
+*.sqlite3
+*.db
+
+# ===== MULTIMEDIA =====
+*.mp4
+*.mkv
+*.mov
+*.avi
+
+# ===== RELAY CONFIGURATION =====
+*.ini
+relay.ini.*
+/rtmp/config.php
