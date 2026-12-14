@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run only on an idle test installation with a disposable key.
+# Run only on an idle test installation with a disposable key and default limits.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -51,6 +51,7 @@ view() {
 }
 
 nginx -t
+systemctl is-active --quiet rtmp-relay
 [[ $(stats) == "- 0" ]] || fail "relay already in use"
 [[ $(curl -sS -o /dev/null -w '%{http_code}' "${hls%/*}/0.ts") == 404 ]] || fail "missing HLS media"
 reject "$app/$name" "missing credentials"
@@ -95,5 +96,17 @@ echo "PASS simultaneous publishers and concurrent RTMP/HLS playback"
 kill "$first"
 wait "$first" || true
 [[ $(stats) == "- 0" ]] || fail "publisher did not disconnect"
-(publish "$key" 1000 3) || fail "reconnect after publisher disconnect"
-echo "PASS disconnect and reconnection"
+start=$SECONDS
+publish "$key" 9500 35 &
+high=$!
+sleep 3
+read -r next count <<< "$(stats)"
+[[ $next != - && $next != "$id" && $count == 1 ]] || fail "publisher did not reconnect"
+wait "$high" || true
+elapsed=$((SECONDS - start))
+(( elapsed >= 15 && elapsed < 30 )) || fail "unexpected drop time ($elapsed seconds)"
+log=$(journalctl -u rtmp-relay --no-pager -o cat -n 10)
+[[ $log == *"Publisher $next warning"* && $log == *"Dropped publisher $next:"* ]] || fail "missing bitrate logs"
+[[ $(stats) == "- 0" ]] || fail "over-limit publisher still connected"
+(publish "$key" 1000 3) || fail "reconnect after bitrate rejection"
+echo "PASS disconnect, sustained bitrate enforcement and reconnection"

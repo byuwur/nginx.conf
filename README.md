@@ -24,7 +24,7 @@ sudo bash install.sh </dev/null
 
 Set `GROUP_NAME`. Leave the key blank. Configuration management can provision the same file without an editor. Missing required answers with closed stdin cause an explicit failure.
 
-The installer reuses installed packages and a versioned PHP-FPM socket. It installs missing dependencies through APT. With HLS enabled it downloads the Video.js 8.23.9 files once and verifies their pinned SHA-256 hashes. The player then runs locally. The installer checks IPv4 resolution, PHP, PHP-FPM and the complete NGINX configuration against the installed modules. It checks service state and local endpoints before reporting success. Local checks cannot verify Internet reachability through a provider firewall.
+The installer reuses installed packages and a versioned PHP-FPM socket. It installs missing dependencies through APT. With HLS enabled it downloads the Video.js 8.23.9 files once and verifies their pinned SHA-256 hashes. The player then runs locally. The installer checks IPv4 resolution, PHP, PHP-FPM, the systemd unit and the complete NGINX configuration against the installed modules. It checks service state and local endpoints before reporting success. Local checks cannot verify Internet reachability through a provider firewall.
 
 ## Firewall
 
@@ -56,10 +56,14 @@ Keep 8080 private. Port 80 serves HTTP. Use the configured RTMP port for publish
 | `RTMP_STREAM_KEY` | Generated | 32 random bytes encoded as 64 hexadecimal characters. Preserve it on updates. |
 | `RTMP_PORT` | `1935` | TCP port from 1024 to 65535, excluding 1936 and 8080. |
 | `RECOMMENDED_BITRATE` | `6000` | Suggested OBS video rate in kbps. |
+| `WARNING_BITRATE` | `7000` | Log when the combined incoming rate reaches this many kbps. |
+| `MAX_BITRATE` | `8000` | Sustained total rate limit in kbps. |
+| `BITRATE_GRACE_SECONDS` | `15` | Consecutive seconds above the maximum before disconnection. |
+| `BITRATE_CHECK_INTERVAL` | `5` | Seconds between incoming byte counter samples. |
 | `ENABLE_HLS` | `true` | Generate HLS and serve the player, playlist and segments. |
 | `ENABLE_RTMP_PLAYBACK` | `true` | Allow public RTMP playback. Publishing still requires a key. |
 
-Use 1–64 ASCII letters, digits, underscores or hyphens for the app and stream. The names `tests` and `__tests__` are reserved.
+Use 1–64 ASCII letters, digits, underscores or hyphens for the app and stream. The names `tests` and `__tests__` are reserved. Use positive integer rates and durations. Set the warning below the maximum, the recommendation at or below the maximum and the grace period to a multiple of the check interval.
 
 ## OBS and playback
 
@@ -88,7 +92,8 @@ Use the same administrator and checkout for maintenance. Back up the private con
 | Generate a new publishing key | `sudo bash install.sh rotate-key` |
 | Update the checkout and install missing packages | `git pull --ff-only && sudo bash install.sh` |
 | Validate the installed configuration | `sudo nginx -t` |
-| Check NGINX and PHP-FPM | `systemctl status nginx 'php*-fpm.service'` |
+| Check NGINX, the monitor and its PHP-FPM dependency | `systemctl status nginx rtmp-relay 'php*-fpm.service'` |
+| Inspect bitrate warnings and drops | `sudo journalctl -u rtmp-relay -n 30 --no-pager` |
 | Inspect rejected publishes | `sudo tail -n 30 /var/log/nginx/error.log` |
 
 Reapplying preserves the key. Rotation changes authorization on the next publish and leaves an active stream connected. Replace the OBS key before reconnecting. If enabling a feature requires missing packages, run the full installer.
@@ -96,14 +101,15 @@ Reapplying preserves the key. Rotation changes authorization on the next publish
 ## Security and limits
 
 - The environment directory is root-only (`0700`) and the environment file is `root:root` (`0600`). Each successful run refreshes the invoking administrator's `~/rtmp_credentials` (`0600`), including under sudo. The terminal shows the same summary. Redirected output hides the key. PHP receives only a SHA-256 digest and checks it with `hash_equals`. Keep access logging off and error logging at `warn` or higher.
-- The public root is `/var/www/rtmp-relay`. Only the player and its two static dependencies are installed there. The public server never executes PHP. The only FastCGI entry point is `/rtmp/auth.php` on `127.0.0.1:8080`. That listener also owns `/stat`. Local processes can access it, so use a dedicated, trusted host.
+- The public root is `/var/www/rtmp-relay`. Only the player and its two static dependencies are installed there. The public server never executes PHP. The only FastCGI entry point is `/rtmp/auth.php` on `127.0.0.1:8080`. That listener also owns `/stat` and `/control/drop/publisher`. Local processes can access it, so use a dedicated, trusted host.
 - [nginx.conf](nginx.conf) applies the public security rules before media routing, including when HLS is disabled. It disables listing and symlinks, rejects TRACE and TRACK, and blocks hidden paths, nested test directories, PHP, configuration, credentials, backups, databases, build files and project documentation. Forbidden files normally return 403. Unmatched paths return 404. NGINX rejects TRACE with 405. The [response headers](https://nginx.org/en/docs/http/ngx_http_headers_module.html#add_header) apply to successes, redirects and errors. Keep child locations free of overriding `add_header` directives and [location shortcuts](https://nginx.org/en/docs/http/ngx_http_core_module.html#location) that skip the checks.
 - Public exceptions are root `robots.txt`, `ads.txt`, `app-ads.txt`, `humans.txt`, `security.txt`, `manifest.json`, `assetlinks.json`, `sitemap.xml`, `sitemap_index.xml` and `browserconfig.xml`. Under `/.well-known/` only `security.txt`, `assetlinks.json` and individual ACME tokens are served. Only selected stylesheets, scripts, images and fonts are served under `/.public/`. Archives are allowed only under `/downloads/` and `/releases/`. Publish only trusted files there.
 - One NGINX worker owns one live application and stream. The RTMP module rejects a second publisher without displacing the first and frees the slot on disconnect. Keep `worker_processes 1`. A graceful reload can overlap old and new workers. The per-connection `max_streams` setting cannot enforce global exclusivity.
+- The PHP CLI monitor calculates incoming kbps from the difference in native per-stream byte counters and actual elapsed time. Viewer traffic is excluded. Three consecutive over-limit intervals trigger a drop by publisher client ID at the defaults. The first sample establishes a baseline, so detection can take one extra interval. A reconnect, worker change, counter reset, missed sample or in-limit interval clears the accumulated duration. Enforcement pauses if the monitor or statistics endpoint is unavailable. systemd restarts a failed monitor.
 
 ## Integration tests
 
-Use an idle, disposable installation with both playback modes enabled and a throwaway key. The HTTP suite creates temporary public fixtures. The media suite passes the test key to an encoder process. FFmpeg is needed only for this test.
+Use an idle, disposable installation with default limits, both playback modes enabled and a throwaway key. The HTTP suite creates temporary public fixtures. The media suite passes the test key to an encoder process. FFmpeg is needed only for this test.
 
 ```sh
 sudo bash tests/http.sh
@@ -111,7 +117,7 @@ sudo apt-get install -y --no-install-recommends ffmpeg
 sudo bash tests/relay.sh
 ```
 
-These tests cover permitted and forbidden files, encoded paths, ACME, response headers, internal endpoints, invalid credentials, alternative stream names, duplicate fields, competing publishers, simultaneous RTMP and HLS viewers, media types and reconnection.
+These tests cover permitted and forbidden files, encoded paths, ACME, response headers, internal endpoints, invalid credentials, alternative stream names, duplicate fields, competing publishers, simultaneous RTMP and HLS viewers, media types, warning and drop logs, and reconnection.
 
 ## License
 

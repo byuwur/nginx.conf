@@ -35,12 +35,16 @@ $values = [
     "@HLS@" => $hls ? "on" : "off",
     "@KEY_HASH@" => hash("sha256", $config["RTMP_STREAM_KEY"])
 ];
+foreach (["WARNING_BITRATE", "MAX_BITRATE", "BITRATE_GRACE_SECONDS", "BITRATE_CHECK_INTERVAL"] as $field) {
+    $values["@$field@"] = $config[$field];
+}
 $templates = [
     "nginx.conf" => "nginx.conf",
     "relay/site.conf" => "site.conf",
     "relay/local.conf" => "rtmp/site.conf",
     "relay/rtmp.conf" => "rtmp.conf",
     "relay/hls.conf" => $hls ? "rtmp/hls.conf" : null,
+    "rtmp-relay.service" => "rtmp-relay.service",
     "config.php" => "rtmp/config.php.in",
     "index.html" => "rtmp/index.html"
 ];
@@ -84,6 +88,10 @@ SERVER LIMITS
 Simultaneous publishers: 1
 Simultaneous viewers: $viewers
 Recommended video bitrate: {$config["RECOMMENDED_BITRATE"]} kbps
+Warning bitrate: {$config["WARNING_BITRATE"]} kbps total
+Maximum bitrate: {$config["MAX_BITRATE"]} kbps total
+Grace period: {$config["BITRATE_GRACE_SECONDS"]}s
+Check interval: {$config["BITRATE_CHECK_INTERVAL"]}s
 
 Credentials saved to:
 $credentials

@@ -83,9 +83,10 @@ if [[ ! -f $config ]]; then
     install -m 0600 "$stage/.env" "$config"
 fi
 getent ahostsv4 "$host" >/dev/null || fail "Cannot resolve $host to IPv4. Check its DNS A record."
-for file in rtmp/auth.php "$stage/config.php"; do
+for file in rtmp/auth.php rtmp/monitor.php "$stage/config.php"; do
     php -l "$file"
 done
+systemd-analyze verify "$stage/rtmp-relay.service"
 
 # Keep the existing Video.js release local. Verify downloads before serving them.
 player_asset() {
@@ -118,7 +119,7 @@ if [[ ! -e /etc/nginx/nginx.conf.pre-relay ]]; then
     cp -p /etc/nginx/nginx.conf /etc/nginx/nginx.conf.pre-relay
 fi
 
-services=("$fpm" nginx)
+services=("$fpm" nginx rtmp-relay.service)
 nginx -t -c "$stage/nginx.conf"
 expected=404
 if [[ -s $stage/relay/hls.conf ]]; then
@@ -128,17 +129,25 @@ if [[ -s $stage/relay/hls.conf ]]; then
     expected=200
 fi
 
+monitor=start
 pool=start
 if ! cmp -s "$stage/config.php" "$app/config.php" || ! cmp -s rtmp/auth.php "$app/auth.php"; then
     pool=reload-or-restart
+    monitor=restart
+fi
+if ! cmp -s rtmp/monitor.php "$app/monitor.php" || ! cmp -s "$stage/rtmp-relay.service" /etc/systemd/system/rtmp-relay.service; then
+    monitor=restart
 fi
 install -C -m 0600 "$stage/.env" "$config"
-install -C -m 0644 rtmp/auth.php "$app/"
+install -C -m 0644 rtmp/auth.php rtmp/monitor.php "$app/"
 install -C -m 0640 -g www-data "$stage/config.php" "$app/"
-systemctl enable "$fpm" nginx
+install -C -m 0644 "$stage/rtmp-relay.service" /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable "$fpm" nginx rtmp-relay.service
 systemctl "$pool" "$fpm"
 [[ -S /run/php/$fpm.sock ]] || fail "Missing PHP-FPM socket /run/php/$fpm.sock"
 install_nginx "$stage"
+systemctl "$monitor" rtmp-relay.service
 
 # Only advertise endpoints after checking the live listeners.
 for service in "${services[@]}"; do

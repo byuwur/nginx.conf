@@ -49,7 +49,8 @@ function environment(string $stage, bool $rotate): array
 
     // Only an empty string is missing. Keep explicit false and zero values for validation.
     $config = array_filter($current, fn($value) => $value !== "") + $defaults;
-    foreach (["RTMP_PORT", "RECOMMENDED_BITRATE"] as $key) {
+    foreach (["RTMP_PORT", "RECOMMENDED_BITRATE", "WARNING_BITRATE", "MAX_BITRATE",
+              "BITRATE_GRACE_SECONDS", "BITRATE_CHECK_INTERVAL"] as $key) {
         if (!filter_var($config[$key], FILTER_VALIDATE_INT, ["options" => ["min_range" => 1]])) {
             fail("Invalid $key");
         }
@@ -57,6 +58,11 @@ function environment(string $stage, bool $rotate): array
     $port = (int) $config["RTMP_PORT"];
     if ($port < 1024 || $port > 65535 || in_array($port, [1936, 8080], true)) {
         fail("RTMP_PORT must be 1024–65535, excluding 1936 and 8080.");
+    }
+    if ($config["WARNING_BITRATE"] >= $config["MAX_BITRATE"]
+        || $config["RECOMMENDED_BITRATE"] > $config["MAX_BITRATE"]
+        || $config["BITRATE_GRACE_SECONDS"] % $config["BITRATE_CHECK_INTERVAL"] !== 0) {
+        fail("Check bitrate limits and use a grace period divisible by BITRATE_CHECK_INTERVAL.");
     }
     foreach (["ENABLE_HLS", "ENABLE_RTMP_PLAYBACK"] as $key) {
         $config[$key] = match ($config[$key]) {

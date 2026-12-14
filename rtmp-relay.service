@@ -1,0 +1,18 @@
+[Unit]
+Description=RTMP publisher bitrate monitor for @HOST@
+After=nginx.service @FPM@.service
+Wants=nginx.service @FPM@.service
+
+[Service]
+User=www-data
+ExecStart=/usr/bin/php /usr/local/share/rtmp-relay/monitor.php
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+RestrictAddressFamilies=AF_INET
+
+[Install]
+WantedBy=multi-user.target
