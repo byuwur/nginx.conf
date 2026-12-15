@@ -33,6 +33,7 @@ function readEnvironment(string $text): array
     if ($line === "" || str_starts_with($line, "#")) {
       continue;
     }
+    // Only the first equals sign separates the uppercase name from its whitespace-free value.
     if (!preg_match('/^([A-Z_]+)=(\S*)$/D', $line, $match) || isset($values[$match[1]])) {
       fail("Invalid or duplicate setting on line " . ($i + 1));
     }
@@ -49,6 +50,7 @@ function readEnvironment(string $text): array
  */
 function renderEnvironment(string $text, array $settings): string
 {
+  // Match assignments at the start of a line so commented examples survive upgrades.
   $text = preg_replace_callback('/^[ \t]*([A-Z_]+)=.*$/m', function ($match) use (&$settings) {
     $key = $match[1];
     $line = "$key={$settings[$key]}";
@@ -79,7 +81,7 @@ function prompt(string $message, string $default = ""): string
 /** Check saved settings and interactive answers before install.sh checks live sockets. */
 function validatePorts(array $config): void
 {
-  // Both values persist between runs. Port 8080 belongs to the loopback HTTP server.
+  // Reject signs and leading zeroes. Port 8080 belongs to the loopback HTTP server.
   foreach (["RTMP_PORT", "RTMPS_PORT"] as $field) {
     $port = $config[$field];
     if (!preg_match('/\A[1-9][0-9]{3,4}\z/', $port) || $port < 1024 || $port > 65535 || $port === "8080") {
@@ -172,6 +174,7 @@ function environment(string $stage, string $action): array
   if (!$rotate && $installed && $key === "") {
     fail("Missing RTMP_STREAM_KEY. Restore the private configuration or use rotate-key.");
   }
+  // Accept older URL-safe keys as well as generated hexadecimal keys.
   if (!$rotate && $key !== "" && !preg_match('/\A[A-Za-z0-9_-]{32,128}\z/', $key)) {
     fail("Invalid RTMP_STREAM_KEY");
   }
@@ -203,6 +206,7 @@ function environment(string $stage, string $action): array
     && !glob("/etc/letsencrypt/accounts/acme-v02.api.letsencrypt.org/directory/*/regr.json")
   ) {
     $email = prompt("Let's Encrypt registration email (example: admin@$base)");
+    // Match the single-field restriction that readEnvironment enforces on saved addresses.
     if (!filter_var($email, FILTER_VALIDATE_EMAIL) || preg_match('/\s/', $email)) {
       fail("Invalid CERTBOT_EMAIL");
     }
