@@ -166,14 +166,13 @@ function environment(string $stage, string $action): array
     }
   }
   // An installed digest cannot recover a lost key. Require a restore or explicit rotation.
+  $installed = is_file("/usr/local/share/rtmp-relay/config.php");
   $rotate = $action === "rotate-key";
-  if ($rotate || $config["RTMP_STREAM_KEY"] === "") {
-    if (!$rotate && file_exists("/usr/local/share/rtmp-relay/config.php")) {
-      fail("Missing RTMP_STREAM_KEY. Restore the private configuration or use rotate-key.");
-    }
-    $config["RTMP_STREAM_KEY"] = bin2hex(random_bytes(32));
+  $key = $config["RTMP_STREAM_KEY"];
+  if (!$rotate && $installed && $key === "") {
+    fail("Missing RTMP_STREAM_KEY. Restore the private configuration or use rotate-key.");
   }
-  if (!preg_match('/\A[A-Za-z0-9_-]{32,128}\z/', $config["RTMP_STREAM_KEY"])) {
+  if (!$rotate && $key !== "" && !preg_match('/\A[A-Za-z0-9_-]{32,128}\z/', $key)) {
     fail("Invalid RTMP_STREAM_KEY");
   }
 
@@ -210,7 +209,7 @@ function environment(string $stage, string $action): array
     $config["CERTBOT_EMAIL"] = $email;
   }
 
-  // ===== INTERACTIVE PORTS =====
+  // ===== INTERACTIVE PORTS AND KEY ROTATION =====
   // Only offer optional changes at a terminal. Saved ports become the next prompt defaults.
   $interactive = $action === "install" && stream_isatty(STDIN) && stream_isatty(STDOUT);
   if ($interactive) {
@@ -219,6 +218,16 @@ function environment(string $stage, string $action): array
       $config["RTMPS_PORT"] = prompt("RTMPS port", $config["RTMPS_PORT"]);
     }
     validatePorts($config);
+  }
+
+  // A normal update must keep the OBS key unless the administrator explicitly opts in.
+  if ($interactive && $installed) {
+    $answer = prompt("Rotate the publishing key? Type yes to rotate it, then update OBS before reconnecting.", "no");
+    $rotate = in_array(strtolower($answer), ["y", "yes"], true);
+  }
+  if ($rotate || $key === "") {
+    // Hex encodes 256 random bits using characters safe in an OBS stream key.
+    $config["RTMP_STREAM_KEY"] = bin2hex(random_bytes(32));
   }
 
   // ===== PRIVATE CONFIGURATION OUTPUT =====

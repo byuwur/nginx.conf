@@ -129,6 +129,8 @@ Git updates the checkout. The installer deploys the files listed above. Keep ser
 
 On an interactive reinstall, press **Enter** at each port prompt to keep the saved value. Changing a port restarts NGINX, so schedule it between broadcasts and update OBS. Unattended runs, `apply` and `rotate-key` read the ports from the private configuration without prompting.
 
+At the key prompt, press **Enter** to keep the existing OBS key or type **yes** to rotate it. Unattended updates and `apply` keep the key without asking. Rotation updates `~/rtmp_credentials` and changes authorization on the next publish. Replace the OBS key before reconnecting.
+
 | Task                                                 | Command                                                             |
 | ---------------------------------------------------- | ------------------------------------------------------------------- |
 | Display connection details privately                 | `cat ~/rtmp_credentials`                                            |
@@ -141,7 +143,7 @@ On an interactive reinstall, press **Enter** at each port prompt to keep the sav
 | Inspect rejected publishes                           | `sudo tail -n 30 /var/log/nginx/error.log`                          |
 | Check TLS renewal                                    | `systemctl status certbot.timer` and `sudo certbot renew --dry-run` |
 
-Reapplying preserves the key. Rotation changes authorization on the next publish and leaves an active stream connected. Replace the OBS key before reconnecting. If enabling a feature requires missing packages, run the full installer.
+Key rotation alone leaves an active stream connected. Run `sudo bash install.sh` for interactive prompts or when an update requires missing packages.
 
 For either TLS feature, Certbot requests one certificate per hostname using [HTTP-01 webroot validation](https://eff-certbot.readthedocs.io/en/stable/using.html#webroot). The systemd timer runs [automatic renewal](https://eff-certbot.readthedocs.io/en/stable/using.html#renewing-certificates). The deploy hook validates NGINX and restarts it only for the certificate used by this relay. It leaves unrelated services running. A changed NGINX configuration or a certificate restart disconnects active clients. Schedule configuration changes between broadcasts and enable automatic reconnection in OBS.
 
