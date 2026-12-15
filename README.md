@@ -10,7 +10,7 @@ The target OVHcloud VPS has 2 vCPUs, 4 GB RAM, 40 GB storage, a 500 Mbps connect
 
 1. Choose a group name such as `group1`. Create a DNS A record for `group1.live.byuwur.co` pointing directly to this VPS. The listener is IPv4 only. Remove conflicting AAAA records.
 2. Open the required TCP ports below, including TCP 80 for Let's Encrypt.
-3. From this checkout, run `sudo bash install.sh`. Supply the group name and a certificate registration email if prompted. Enabling TLS accepts the Let's Encrypt subscriber agreement.
+3. From this checkout, run `sudo bash install.sh`. Supply the group name and a certificate registration email if prompted. Enabling TLS accepts the Let's Encrypt subscriber agreement. At each port prompt, enter a custom port or press **Enter** to accept the number in brackets. A new installation defaults to **1935 for RTMP** and **1936 for RTMPS**. The installer skips the RTMPS prompt when that listener is disabled.
 4. Save the OBS settings from the terminal or run `cat ~/rtmp_credentials` as the same administrator.
 
 Each server has its own `/etc/stream-relay/.env` and independently generated key. Never copy a filled configuration between clients or put it in Git. To install unattended, provision this root-owned file **only on a new VPS** before running the installer.
@@ -28,7 +28,7 @@ The installer reuses installed packages and a versioned PHP-FPM socket. It insta
 
 ## Firewall
 
-Allow the actual SSH port before enabling [UFW](https://ubuntu.com/server/docs/how-to/security/firewalls/). Keep the SSH session open and test a second connection. Review existing rules and apply matching allowances in any OVHcloud network firewall. This example assumes SSH on 22 and all default relay features.
+Allow the actual SSH port before enabling [UFW](https://ubuntu.com/server/docs/how-to/security/firewalls/). Keep the SSH session open and test a second connection. Review existing rules and apply matching allowances in any OVHcloud network firewall. This example assumes SSH on 22 and all default relay features. Adjust 1935 and 1936 if you configured custom ports.
 
 ```sh
 sudo apt-get install -y ufw
@@ -43,7 +43,7 @@ sudo ufw enable
 sudo ufw status verbose
 ```
 
-Keep 8080 private. Port 80 serves HTTP and ACME challenges, 443 serves HTTPS, `RTMP_PORT` serves plain RTMP and 1936 serves RTMPS. Omit unused ports. If all publishers use RTMPS and public RTMP playback is disabled, the plain RTMP port can stay closed externally. The TLS proxy still uses it on loopback.
+Keep 8080 private. Port 80 serves HTTP and ACME challenges, 443 serves HTTPS, `RTMP_PORT` serves plain RTMP and `RTMPS_PORT` serves RTMPS. Omit unused ports. If all publishers use RTMPS and public RTMP playback is disabled, the plain RTMP port can stay closed externally. The TLS proxy still uses it on loopback.
 
 ## Configuration
 
@@ -56,7 +56,8 @@ Keep 8080 private. Port 80 serves HTTP and ACME challenges, 443 serves HTTPS, `R
 | `RTMP_APP`               | `tv`             | Single RTMP application and first HLS path component.                                                                   |
 | `STREAM_NAME`            | `stream`         | Only permitted stream name.                                                                                             |
 | `RTMP_STREAM_KEY`        | Generated        | 32 random bytes encoded as 64 hexadecimal characters. Preserve it on updates.                                           |
-| `RTMP_PORT`              | `1935`           | TCP port from 1024 to 65535, excluding 1936 and 8080.                                                                  |
+| `RTMP_PORT`              | `1935`           | TCP port for RTMP publishing, playback and the RTMPS proxy's local connection.                                          |
+| `RTMPS_PORT`             | `1936`           | Public TLS port when RTMPS is enabled.                                                                                  |
 | `RECOMMENDED_BITRATE`    | `6000`           | Suggested OBS video rate in kbps.                                                                                       |
 | `WARNING_BITRATE`        | `7000`           | Log when the combined incoming rate reaches this many kbps.                                                             |
 | `MAX_BITRATE`            | `8000`           | Sustained total rate limit in kbps.                                                                                     |
@@ -67,6 +68,8 @@ Keep 8080 private. Port 80 serves HTTP and ACME challenges, 443 serves HTTPS, `R
 | `ENABLE_HTTPS`           | `true`           | Enable HTTPS and prefer it for the player and HLS. HTTP stays available.                                                |
 | `ENABLE_RTMPS`           | `true`           | Enable the [NGINX stream TLS proxy](https://nginx.org/en/docs/stream/ngx_stream_ssl_module.html) and prefer it for OBS. |
 | `CERTBOT_EMAIL`          | Empty            | Registration email for a new Let's Encrypt account when either TLS listener is enabled.                                 |
+
+Choose distinct TCP ports from 1024 to 65535 for active listeners. Port 8080 is reserved for internal requests. The installer checks for conflicts with other services before restarting NGINX.
 
 Use 1–64 ASCII letters, digits, underscores or hyphens for the app and stream. The names `tests` and `__tests__` are reserved. Use positive integer rates and durations. Set the warning below the maximum, the recommendation at or below the maximum and the grace period to a multiple of the check interval.
 
@@ -84,7 +87,9 @@ In **Settings → Stream**, select **Custom**, leave account authentication off 
 | RTMP playback      | `rtmp://group1.live.byuwur.co/tv/stream`             |
 | HLS playback       | `https://group1.live.byuwur.co/tv/stream/index.m3u8` |
 
-Plain playback also works by IPv4 at `rtmp://SERVER_IP/tv/stream` and `http://SERVER_IP/tv/stream/index.m3u8`. Viewers need no credentials. There is no viewer quota. Each viewer consumes roughly the full incoming bitrate plus overhead, subject to network, connection and file descriptor capacity.
+With custom ports, use the updated URLs in `~/rtmp_credentials`. For example, with RTMP on 2980 and RTMPS on 4443, OBS uses `rtmps://group1.live.byuwur.co:4443/tv` and plain playback uses `rtmp://group1.live.byuwur.co:2980/tv/stream`. HLS URLs stay the same.
+
+With default ports, plain playback also works by IPv4 at `rtmp://SERVER_IP/tv/stream` and `http://SERVER_IP/tv/stream/index.m3u8`. Viewers need no credentials. There is no viewer quota. Each viewer consumes roughly the full incoming bitrate plus overhead, subject to network, connection and file descriptor capacity.
 
 HLS targets two-second fragments and a ten-second playlist. Keyframe spacing affects latency. Wait a few seconds after publishing. Missing media returns 404. NGINX cleans up old segments under `/var/lib/nginx/hls` automatically, so a short playback window can remain after disconnect.
 
@@ -121,6 +126,8 @@ git pull --ff-only && sudo bash install.sh apply
 Git updates the checkout. The installer deploys the files listed above. Keep server-specific changes in `/etc/stream-relay/.env` because the next run replaces edits to generated files. A player-only update leaves NGINX running. Refresh the browser to see it.
 
 **Schedule changes to NGINX templates between broadcasts.** The installer compares generated files byte for byte. Even a comment change in an active NGINX configuration triggers a restart and disconnects current clients.
+
+On an interactive reinstall, press **Enter** at each port prompt to keep the saved value. Changing a port restarts NGINX, so schedule it between broadcasts and update OBS. Unattended runs, `apply` and `rotate-key` read the ports from the private configuration without prompting.
 
 | Task                                                 | Command                                                             |
 | ---------------------------------------------------- | ------------------------------------------------------------------- |

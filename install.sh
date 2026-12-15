@@ -79,6 +79,10 @@ fpm_version() {
 }
 
 packages=(nginx libnginx-mod-rtmp curl ca-certificates)
+# Minimal Ubuntu images may omit ss, used below to check occupied ports.
+if ! command -v ss >/dev/null; then
+    packages+=(iproute2)
+fi
 # The CLI monitor needs SimpleXML. Match its extension to the CLI binary already on PATH.
 if ! command -v php >/dev/null || ! php -r 'exit(PHP_VERSION_ID < 80100 ? 1 : 0);'; then
     packages+=(php-cli php-xml)
@@ -96,10 +100,24 @@ version=$(fpm_version)
 fpm=php$version-fpm
 "/usr/sbin/php-fpm$version" -t
 
-# ===== CONFIGURATION CHECKS =====
-# Let PHP parse .env once. Only the hostname, port and Certbot email cross into Bash.
+# ===== CONFIGURATION AND PORT CHECKS =====
+# nginx -t does not bind sockets. Allow NGINX to keep its current ports on a rerun.
+check_port() {
+    local listeners
+    listeners=$(ss -H -ltnp "sport = :$1")
+    if [[ -n $listeners ]] && grep -qv '"nginx"' <<< "$listeners"; then
+        fail "TCP port $1 is already in use by another service. Choose a different port."
+    fi
+}
+
+# Let PHP parse .env once. Only the hostname, ports and Certbot email cross into Bash.
 php render.php "$stage" "$action" "$fpm" "$credentials"
-read -r host port email < "$stage/settings"
+read -r host port rtmps_port email < "$stage/settings"
+check_port "$port"
+# Check the TLS port only when the rendered listener is enabled.
+if [[ -s $stage/relay/rtmps.conf ]]; then
+    check_port "$rtmps_port"
+fi
 # Preserve the first generated key if DNS or certificate setup needs a second attempt.
 if [[ ! -f $config ]]; then
     install -m 0600 "$stage/.env" "$config"
@@ -241,8 +259,8 @@ if [[ -s $stage/relay/https.conf ]]; then
     probe "$expected" "https://$host/" --resolve "$host:443:127.0.0.1"
 fi
 if [[ -s $stage/relay/rtmps.conf ]]; then
-    timeout 5 openssl s_client -connect 127.0.0.1:1936 -servername "$host" \
-        -verify_hostname "$host" -verify_return_error </dev/null >/dev/null || fail "RTMPS TLS check failed."
+    timeout 5 openssl s_client -connect "127.0.0.1:$rtmps_port" -servername "$host" \
+        -verify_hostname "$host" -verify_return_error </dev/null >/dev/null || fail "RTMPS TLS check failed on port $rtmps_port."
 fi
 
 # ===== PRIVATE CONNECTION DETAILS =====

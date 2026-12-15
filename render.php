@@ -12,17 +12,18 @@ require __DIR__ . "/environment.php";
 // ===== INSTALLER INPUTS =====
 // install.sh owns the temporary directory. The credentials path is for display in the summary.
 [, $stage, $action, $fpm, $credentials] = $argv;
-$config = environment($stage, $action === "rotate-key");
+$config = environment($stage, $action);
 $host = $config["HOST"];
 $app = $config["RTMP_APP"];
 $name = $config["STREAM_NAME"];
 $port = $config["RTMP_PORT"];
+$rtmpsPort = $config["RTMPS_PORT"];
 $hls = $config["ENABLE_HLS"] === "true";
 $play = $config["ENABLE_RTMP_PLAYBACK"] === "true";
 $https = $config["ENABLE_HTTPS"] === "true";
 $rtmps = $config["ENABLE_RTMPS"] === "true";
 // Match the field order read by install.sh. Keep the optional email last and the key out of Bash.
-writeFile("$stage/settings", "$host $port {$config['CERTBOT_EMAIL']}\n");
+writeFile("$stage/settings", "$host $port $rtmpsPort {$config['CERTBOT_EMAIL']}\n");
 
 // ===== TEMPLATE VALUES =====
 // These values also apply to the public player. Keep the publishing key and its digest private.
@@ -32,6 +33,7 @@ $values = [
   "@RTMP_APP@" => $app,
   "@STREAM_NAME@" => $name,
   "@RTMP_PORT@" => $port,
+  "@RTMPS_PORT@" => $rtmpsPort,
   "@PLAY@" => $play ? "allow" : "deny",
   "@HLS@" => $hls ? "on" : "off"
 ];
@@ -66,7 +68,7 @@ writeFile("$stage/config.php", strtr(file_get_contents(__DIR__ . "/rtmp/config.p
 // OBS assumes 1935 for plain RTMP. Always spell out the relay's RTMPS port.
 $rtmp = $port === "1935" ? "rtmp://$host/$app" : "rtmp://$host:$port/$app";
 $web = $https ? "https://$host" : "http://$host";
-$server = $rtmps ? "rtmps://$host:1936/$app" : $rtmp;
+$server = $rtmps ? "rtmps://$host:$rtmpsPort/$app" : $rtmp;
 $summary = <<<TEXT
 ==================================================
               RTMP RELAY SERVER

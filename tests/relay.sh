@@ -7,10 +7,11 @@ cd "$(dirname "$0")/.."
 # Parse the installed settings with the same literal parser as the installer.
 # The test encoder receives the publish URL on its command line. Use a throwaway key.
 # shellcheck disable=SC2016
-read -r app name port token < <(php -r '
+read -r app name port rtmps_port token < <(php -r '
     require "environment.php";
     $c = readEnvironment(file_get_contents("/etc/stream-relay/.env"));
-    echo $c["RTMP_APP"], " ", $c["STREAM_NAME"], " ", $c["RTMP_PORT"], " ", $c["RTMP_STREAM_KEY"], PHP_EOL;
+    echo $c["RTMP_APP"], " ", $c["STREAM_NAME"], " ", $c["RTMP_PORT"], " ",
+        $c["RTMPS_PORT"], " ", $c["RTMP_STREAM_KEY"], PHP_EOL;
 ')
 rtmp=rtmp://127.0.0.1:$port
 hls=http://127.0.0.1/$app/$name/index.m3u8
@@ -133,7 +134,7 @@ log=$(journalctl -u rtmp-relay --no-pager -o cat -n 10)
 # ===== RECONNECTION AFTER A DROP =====
 # When TLS is enabled this also exercises the RTMPS proxy and the shared publish callback.
 if [[ -s /etc/nginx/relay/rtmps.conf ]]; then
-    rtmp=rtmps://127.0.0.1:1936
+    rtmp=rtmps://127.0.0.1:$rtmps_port
 fi
 (publish "$key" 1000 3) || fail "reconnect after bitrate rejection"
 echo "PASS disconnect, sustained bitrate enforcement and reconnection"

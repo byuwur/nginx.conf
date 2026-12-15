@@ -65,25 +65,40 @@ function renderEnvironment(string $text, array $settings): string
 }
 
 // ===== INTERACTIVE SETTINGS =====
-/** Ask for a required value. Stop if standard input is closed or the answer is blank. */
-function prompt(string $message): string
+/** Use the displayed default on Enter or EOF. An empty default makes the answer required. */
+function prompt(string $message, string $default = ""): string
 {
-  fwrite(STDERR, "$message: ");
-  $value = fgets(STDIN);
-  if ($value === false || trim($value) === "") {
+  fwrite(STDERR, $default === "" ? "$message: " : "$message [$default]: ");
+  $value = trim((string) fgets(STDIN));
+  if ($value === "" && $default === "") {
     fail("Missing required value. Fill in /etc/stream-relay/.env for unattended installation.");
   }
-  return trim($value);
+  return $value === "" ? $default : $value;
+}
+
+/** Check saved settings and interactive answers before install.sh checks live sockets. */
+function validatePorts(array $config): void
+{
+  // Both values persist between runs. Port 8080 belongs to the loopback HTTP server.
+  foreach (["RTMP_PORT", "RTMPS_PORT"] as $field) {
+    $port = $config[$field];
+    if (!preg_match('/\A[1-9][0-9]{3,4}\z/', $port) || $port < 1024 || $port > 65535 || $port === "8080") {
+      fail("$field must be a TCP port from 1024 to 65535, excluding 8080.");
+    }
+  }
+  if ($config["ENABLE_RTMPS"] === "true" && $config["RTMP_PORT"] === $config["RTMPS_PORT"]) {
+    fail("RTMP_PORT and RTMPS_PORT must be different when RTMPS is enabled.");
+  }
 }
 
 // ===== VPS CONFIGURATION =====
 /**
  * Merge saved settings with the example defaults and write the proposed .env in $stage.
- * Only explicit rotation replaces a saved key.
+ * The install action offers interactive overrides. Only explicit rotation replaces a saved key.
  *
  * @return array<string, string> Validated template inputs, including the derived HOST.
  */
-function environment(string $stage, bool $rotate): array
+function environment(string $stage, string $action): array
 {
   // ===== DEFAULTS AND LEGACY SETTINGS =====
   // The example also defines the allowed keys, so new settings work on older installations.
@@ -118,15 +133,10 @@ function environment(string $stage, bool $rotate): array
   // ===== BITRATE AND FEATURE SETTINGS =====
   // Only an empty string is missing. Keep explicit false and zero values for validation.
   $config = array_filter($current, fn($value) => $value !== "") + $defaults;
-  foreach (["RTMP_PORT", "RECOMMENDED_BITRATE", "WARNING_BITRATE", "MAX_BITRATE",
-       "BITRATE_GRACE_SECONDS", "BITRATE_CHECK_INTERVAL"] as $key) {
+  foreach (["RECOMMENDED_BITRATE", "WARNING_BITRATE", "MAX_BITRATE", "BITRATE_GRACE_SECONDS", "BITRATE_CHECK_INTERVAL"] as $key) {
     if (!filter_var($config[$key], FILTER_VALIDATE_INT, ["options" => ["min_range" => 1]])) {
       fail("Invalid $key");
     }
-  }
-  $port = (int) $config["RTMP_PORT"];
-  if ($port < 1024 || $port > 65535 || in_array($port, [1936, 8080], true)) {
-    fail("RTMP_PORT must be 1024–65535, excluding 1936 and 8080.");
   }
   // The grace period must span a whole number of scheduled checks.
   if (
@@ -143,6 +153,7 @@ function environment(string $stage, bool $rotate): array
       default => fail("$key must be true or false.")
     };
   }
+  validatePorts($config);
 
   // ===== CHANNEL AND PUBLISHING KEY =====
   // These names become NGINX paths and XPath values. The HTTP rules block both test directories.
@@ -155,6 +166,7 @@ function environment(string $stage, bool $rotate): array
     }
   }
   // An installed digest cannot recover a lost key. Require a restore or explicit rotation.
+  $rotate = $action === "rotate-key";
   if ($rotate || $config["RTMP_STREAM_KEY"] === "") {
     if (!$rotate && file_exists("/usr/local/share/rtmp-relay/config.php")) {
       fail("Missing RTMP_STREAM_KEY. Restore the private configuration or use rotate-key.");
@@ -196,6 +208,17 @@ function environment(string $stage, bool $rotate): array
       fail("Invalid CERTBOT_EMAIL");
     }
     $config["CERTBOT_EMAIL"] = $email;
+  }
+
+  // ===== INTERACTIVE PORTS =====
+  // Only offer optional changes at a terminal. Saved ports become the next prompt defaults.
+  $interactive = $action === "install" && stream_isatty(STDIN) && stream_isatty(STDOUT);
+  if ($interactive) {
+    $config["RTMP_PORT"] = prompt("RTMP port", $config["RTMP_PORT"]);
+    if ($config["ENABLE_RTMPS"] === "true") {
+      $config["RTMPS_PORT"] = prompt("RTMPS port", $config["RTMPS_PORT"]);
+    }
+    validatePorts($config);
   }
 
   // ===== PRIVATE CONFIGURATION OUTPUT =====
