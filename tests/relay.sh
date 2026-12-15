@@ -61,7 +61,7 @@ view() {
         -map 0:v -map 0:a -c copy -abort_on empty_output_stream -f null -
 }
 
-# ===== DEPLOYED SERVICES AND PORTS =====
+# ===== DEPLOYED SERVICES, PORTS AND PLAYER =====
 nginx -t
 systemctl is-active --quiet rtmp-relay
 if command -v ufw >/dev/null; then
@@ -70,6 +70,9 @@ if command -v ufw >/dev/null; then
     ufw app info RTMP-Relay | grep -Eq "^[[:space:]]*$ports/tcp$" || fail "unexpected UFW streaming ports"
     [[ $(ufw show added | grep -c '^ufw allow RTMP-Relay$') == 1 ]] || fail "missing or duplicate UFW rule"
 fi
+preview=$(curl -fsS --max-time 4 http://127.0.0.1/)
+[[ $preview == *"src=\"/$app/$name/index.m3u8\""* && $preview != *"$token"* ]] || fail "player source or token leak"
+echo "PASS streaming ports and public player source"
 
 # ===== IDLE CHANNEL AND PUBLISH AUTHORIZATION =====
 # Fail early on a busy relay so an existing broadcast cannot mask an authentication failure.

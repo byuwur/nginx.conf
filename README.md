@@ -24,7 +24,7 @@ sudo bash install.sh </dev/null
 
 Set `GROUP_NAME` and, for a new TLS account, `CERTBOT_EMAIL`. Leave the key blank. Configuration management can provision the same file without an editor. Missing required answers with closed stdin cause an explicit failure.
 
-The installer reuses installed packages and a versioned PHP-FPM socket. It installs missing dependencies through APT. With HLS enabled it downloads the Video.js 8.23.9 files once and verifies their pinned SHA-256 hashes. The player then runs locally. The installer checks IPv4 resolution, PHP, PHP-FPM, the systemd unit and the complete NGINX configuration against the installed modules. It checks service state, local endpoints and enabled TLS listeners before reporting success. Local checks cannot verify Internet reachability through a provider firewall.
+The installer reuses installed packages and a versioned PHP-FPM socket. It installs missing dependencies through APT. With HLS enabled it downloads the Video.js 8.23.9 files once and verifies their pinned SHA-256 hashes. The installer checks IPv4 resolution, PHP, PHP-FPM, the systemd unit and the complete NGINX configuration against the installed modules. It checks service state, local endpoints and enabled TLS listeners before reporting success. Local checks cannot verify Internet reachability through a provider firewall.
 
 ## Firewall
 
@@ -95,7 +95,9 @@ With custom ports, use the updated URLs in `~/rtmp_credentials`. For example, wi
 
 With default ports, plain playback also works by IPv4 at `rtmp://SERVER_IP/tv/stream` and `http://SERVER_IP/tv/stream/index.m3u8`. Viewers need no credentials. There is no viewer quota. Each viewer consumes roughly the full incoming bitrate plus overhead, subject to network, connection and file descriptor capacity.
 
-HLS targets two-second fragments and a ten-second playlist. Keyframe spacing affects latency. Wait a few seconds after publishing. Missing media returns 404. NGINX cleans up old segments under `/var/lib/nginx/hls` automatically, so a short playback window can remain after disconnect.
+HLS targets two-second fragments and a ten-second playlist. Keyframe spacing affects latency. Wait a few seconds after publishing. The byUwUr preview starts muted. If the stream is unavailable, select **Try again** after the encoder connects. Missing media returns 404. NGINX cleans up old segments under `/var/lib/nginx/hls` automatically, so a short playback window can remain after disconnect.
+
+The [preview](rtmp/index.html) loads shared styles, icons and video controls from `byuwur/spa.js@v23` on jsDelivr. The VPS serves Video.js and the HLS stream. If the CDN is blocked, the local player still supports playback and retry with simpler styling. Publish the SPA.js tag and verify its CDN files before releasing the relay.
 
 ## How the relay works
 
@@ -110,7 +112,7 @@ HLS targets two-second fragments and a ten-second playlist. Keyframe spacing aff
 | TLS listeners and certificate renewal       | [tls/https.conf](tls/https.conf), [tls/rtmps.conf](tls/rtmps.conf), [tls/renew.sh](tls/renew.sh)               | `/etc/nginx/relay/` and `/etc/letsencrypt/renewal-hooks/deploy/rtmp-relay` |
 | Publishing checks and bitrate limits        | [rtmp/config.php.in](rtmp/config.php.in), [rtmp/auth.php](rtmp/auth.php), [rtmp/monitor.php](rtmp/monitor.php) | `/usr/local/share/rtmp-relay/`                                             |
 | Monitor startup and permissions             | [rtmp-relay.service](rtmp-relay.service)                                                                       | `/etc/systemd/system/rtmp-relay.service`                                   |
-| Player | [rtmp/index.html](rtmp/index.html) | `/var/www/rtmp-relay/index.html` |
+| Player and branding                         | [rtmp/index.html](rtmp/index.html), [logo](rtmp/byuwur.png), [backdrop](rtmp/studio.jpg)                       | `/var/www/rtmp-relay/index.html` and `/var/www/rtmp-relay/.public/`        |
 
 ### From OBS to viewers
 
@@ -155,7 +157,7 @@ For either TLS feature, Certbot requests one certificate per hostname using [HTT
 ## Security and limits
 
 - The environment directory is root-only (`0700`) and the environment file is `root:root` (`0600`). Each successful run refreshes the invoking administrator's `~/rtmp_credentials` (`0600`), including under sudo. The terminal shows the same summary. Redirected output hides the key. PHP receives only a SHA-256 digest and checks it with `hash_equals`. Keep access logging off and error logging at `warn` or higher.
-- The public root is `/var/www/rtmp-relay`. Only the player and its two static dependencies are installed there. The public server never executes PHP. The only FastCGI entry point is `/rtmp/auth.php` on `127.0.0.1:8080`. That listener also owns `/stat` and `/control/drop/publisher`. Local processes can access it, so use a dedicated, trusted host.
+- The public root is `/var/www/rtmp-relay`. Only the rendered player, Video.js, its stylesheet and the two images in `.public/` are installed there. The public server never executes PHP. The only FastCGI entry point is `/rtmp/auth.php` on `127.0.0.1:8080`. That listener also owns `/stat` and `/control/drop/publisher`. Local processes can access it, so use a dedicated, trusted host.
 - [nginx.conf](nginx.conf) applies the public security rules before media routing, including during HTTP-01 setup and when HLS is disabled. It disables listing and symlinks, rejects TRACE and TRACK, and blocks hidden paths, nested test directories, PHP, configuration, credentials, backups, databases, build files and project documentation. Forbidden files normally return 403. Unmatched paths return 404. NGINX rejects TRACE with 405. The [response headers](https://nginx.org/en/docs/http/ngx_http_headers_module.html#add_header) apply to successes, redirects and errors. Keep child locations free of overriding `add_header` directives and [location shortcuts](https://nginx.org/en/docs/http/ngx_http_core_module.html#location) that skip the checks.
 - Public exceptions are root `robots.txt`, `ads.txt`, `app-ads.txt`, `humans.txt`, `security.txt`, `manifest.json`, `assetlinks.json`, `sitemap.xml`, `sitemap_index.xml` and `browserconfig.xml`. Under `/.well-known/` only `security.txt`, `assetlinks.json` and individual ACME tokens are served. Only selected stylesheets, scripts, images and fonts are served under `/.public/`. Archives are allowed only under `/downloads/` and `/releases/`. Publish only trusted files there.
 - One NGINX worker owns one live application and stream. The RTMP module rejects a second publisher without displacing the first and frees the slot on disconnect. Keep `worker_processes 1`. A graceful reload can overlap old and new workers. The per-connection `max_streams` setting cannot enforce global exclusivity.
@@ -171,7 +173,7 @@ sudo apt-get install -y --no-install-recommends ffmpeg
 sudo bash tests/relay.sh
 ```
 
-These tests cover the UFW profile when present, permitted and forbidden files, encoded paths, ACME, response headers, internal endpoints, invalid credentials, alternative stream names, duplicate fields, competing publishers, simultaneous RTMP and HLS viewers, media types, warning and drop logs, and reconnection.
+These tests cover the installed player and images, the UFW profile when present, permitted and forbidden files, encoded paths, ACME, response headers, internal endpoints, invalid credentials, alternative stream names, duplicate fields, competing publishers, simultaneous RTMP and HLS viewers, media types, warning and drop logs, and reconnection.
 
 ## License
 

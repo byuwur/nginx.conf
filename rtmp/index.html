@@ -1,25 +1,248 @@
 <!doctype html>
-<html lang="en">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Live TV</title>
-    <link rel="stylesheet" href="/video-js.css">
-    <style>
-        body { margin: 0; background: #111; color: #fff; font-family: sans-serif; }
-        main { width: min(960px, 94vw); margin: 4vh auto; }
-        .video-js { width: 100%; aspect-ratio: 16 / 9; }
-        code { overflow-wrap: anywhere; }
-    </style>
-</head>
-<body>
+<html lang="en" data-bs-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>@HOST@ · Live stream · byUwUr</title>
+    <link rel="icon" href="/.public/byuwur.png" />
+    <!-- ===== SPA.JS CONTROLS AND LOCAL HLS PLAYER ===== -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/byuwur/spa.js@v23/css/bootstrap.min.css" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/byuwur/spa.js@v23/css/fontawesome.min.css" />
+    <link rel="stylesheet" href="/video-js.css" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/byuwur/spa.js@v23/_common.min.css" />
+    <script src="https://cdn.jsdelivr.net/gh/byuwur/spa.js@v23/js/jquery.min.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/gh/byuwur/spa.js@v23/js/popper.min.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/gh/byuwur/spa.js@v23/js/bootstrap.min.js" defer></script>
+    <script src="/video.min.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/gh/byuwur/spa.js@v23/_common.min.js" defer></script>
+  </head>
+  <body>
+    <!-- ===== BRAND AND PROJECT LINKS ===== -->
+    <header class="bg-glass border-bottom">
+      <div class="bar">
+        <a class="brand fw-bold" href="https://byuwur.co" target="_blank" rel="noopener">
+          <img src="/.public/byuwur.png" alt="" />
+          byUwUr.co
+        </a>
+        <nav aria-label="Project">
+          <a href="https://github.com/byuwur/nginx.conf" target="_blank" rel="noopener">
+            <i class="fa-brands fa-github" aria-hidden="true"></i>
+            GitHub
+          </a>
+          <a class="btn btn-outline-light btn-sm px-sm-3 py-2" href="https://github.com/sponsors/byuwur" target="_blank" rel="noopener">
+            <i class="fa-solid fa-heart" aria-hidden="true"></i>
+            Sponsor
+          </a>
+        </nav>
+      </div>
+    </header>
+    <!-- ===== LIVE PREVIEW ===== -->
     <main>
-        <h1>Live TV</h1>
-        <video class="video-js vjs-big-play-centered" controls playsinline preload="auto" data-setup="{}">
-            <source src="/@RTMP_APP@/@STREAM_NAME@/index.m3u8" type="application/x-mpegURL">
+      <h1 class="text-dark-shadow">@HOST@</h1>
+      <div class="screen">
+        <!-- A relative playlist path works over HTTP and HTTPS and when opened by IP. -->
+        <video id="bywr-video-player" class="video-js w-100 vjs-big-play-centered" controls playsinline preload="auto" aria-label="Live stream">
+          <source src="/@RTMP_APP@/@STREAM_NAME@/index.m3u8" type="application/x-mpegURL" />
         </video>
-        <p>Playing <code>/@RTMP_APP@/@STREAM_NAME@/index.m3u8</code></p>
+        <div id="offline" class="bg-glass glass-opacity-50" hidden>
+          <svg class="signal" viewBox="0 0 136 64" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true">
+            <image href="/.public/byuwur.png" x="36" width="64" height="64" />
+            <path d="M28 17q-12 15 0 30M108 17q12 15 0 30" />
+            <path d="M17 8q-19 24 0 48M119 8q19 24 0 48" opacity=".5" />
+          </svg>
+          <strong role="status">Stream unavailable</strong>
+          <button type="button" class="btn btn-outline-light px-3 py-2" id="retry">
+            <i class="fa-solid fa-rotate-right" aria-hidden="true"></i>
+            Try again
+          </button>
+        </div>
+      </div>
     </main>
-    <script src="/video.min.js"></script>
-</body>
+    <!-- ===== ATTRIBUTION AND SUPPORT ===== -->
+    <footer class="bg-glass border-top small">
+      <div class="bar flex-column flex-lg-row text-center">
+        <div>
+          ©
+          <span id="year-txt"></span>
+          , Made with
+          <span class="text-danger" role="img" aria-label="love">♥</span>
+          by
+          <a href="https://byuwur.co" target="_blank" rel="noopener">BONYUR @byUwUr</a>
+        </div>
+        <nav aria-label="Support">
+          <a href="https://streamlabs.com/byuwur" target="_blank" rel="noopener">
+            Tip
+            <i class="fa-solid fa-hand-holding-heart" aria-hidden="true"></i>
+          </a>
+          <a href="https://twitch.tv/byuwur" target="_blank" rel="noopener">
+            Subscribe
+            <i class="fa-brands fa-twitch" aria-hidden="true"></i>
+          </a>
+          <a href="https://paypal.me/byuwur" target="_blank" rel="noopener">
+            Donate
+            <i class="fa-brands fa-paypal" aria-hidden="true"></i>
+          </a>
+          <a href="https://ko-fi.com/byuwur" target="_blank" rel="noopener">
+            Buy me a pandebono
+            <i class="fa-brands fa-ko-fi" aria-hidden="true"></i>
+          </a>
+        </nav>
+      </div>
+    </footer>
+
+    <style>
+      /* ===== PAGE AND BRAND ===== */
+      :root {
+        color-scheme: dark;
+      }
+      body {
+        margin: 0;
+        min-height: 100svh;
+        display: flex;
+        flex-direction: column;
+        background: #111;
+        color: #fff;
+        font-family: var(--page-font, system-ui), sans-serif;
+      }
+      /* Blur the studio still on its own layer so the player and controls stay sharp. */
+      body::before {
+        content: "";
+        position: fixed;
+        inset: -1rem;
+        z-index: -1;
+        background:
+          linear-gradient(#001b, #100d),
+          url("/.public/studio.jpg") center / cover;
+        filter: blur(0.75rem);
+      }
+      /* ===== NAVIGATION AND SUPPORT LINKS ===== */
+      .bar,
+      nav,
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+      }
+      .bar {
+        width: min(76rem, 92%);
+        margin: auto;
+        padding-block: 1.25rem;
+        justify-content: space-between;
+        flex-wrap: wrap;
+      }
+      nav {
+        flex-wrap: wrap;
+        justify-content: center;
+        column-gap: clamp(0.5rem, 3vw, 1.5rem);
+      }
+      a {
+        color: inherit;
+        text-underline-offset: 0.25rem;
+      }
+      a:focus-visible,
+      button:focus-visible {
+        outline: 0.125rem solid #fff;
+        outline-offset: 0.25rem;
+      }
+      .brand {
+        font-size: clamp(1rem, 4vw, 1.25rem);
+      }
+      .brand img {
+        width: clamp(2rem, 8vw, 2.5rem);
+        height: auto;
+      }
+      /* ===== STREAM PREVIEW ===== */
+      main {
+        width: min(70rem, 94%, 116svh);
+        margin: auto;
+        padding-block: 1.5rem;
+        text-align: center;
+      }
+      h1 {
+        width: fit-content;
+        margin: 0 auto 1.5rem;
+        padding-bottom: 0.75rem;
+        border-bottom: 0.0625rem solid #fff7;
+        font:
+          500 1rem/1.5 ui-monospace,
+          monospace;
+        overflow-wrap: anywhere;
+      }
+      /* Reserve the same space while loading, playing and showing the retry screen. */
+      .screen {
+        position: relative;
+        aspect-ratio: 16 / 9;
+        outline: 0.0625rem solid #fff3;
+        background: url("/.public/studio.jpg") center / cover;
+      }
+      .video-js[inert] {
+        display: none;
+      }
+      /* ===== OFFLINE STATE ===== */
+      #offline:not([hidden]) {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: clamp(0.5rem, 2vw, 1.25rem);
+        background-image: linear-gradient(135deg, #3029, #002c);
+      }
+      .signal {
+        width: clamp(4.5rem, 12vw, 8.5rem);
+      }
+      #offline strong {
+        font-size: clamp(1.25rem, 3vw, 2.25rem);
+      }
+      /* ===== COMPACT LAYOUTS ===== */
+      @media (max-width: 30rem) {
+        header nav {
+          font-size: 0.875rem;
+        }
+      }
+      @media (max-width: 22rem) {
+        header .fa-github {
+          display: none;
+        }
+      }
+    </style>
+    <script>
+      // ===== PLAYER SETUP =====
+      document.addEventListener("DOMContentLoaded", async () => {
+        document.getElementById("year-txt").textContent = new Date().getFullYear();
+        const PLAYER_ID = "bywr-video-player";
+        // Hide the SPA demo's duration and playback speed controls on the live channel.
+        const LIVE_OPTIONS = {
+          autoplay: "muted",
+          aspectRatio: "16:9",
+          errorDisplay: false,
+          playbackRates: [],
+          controlBar: { currentTimeDisplay: false, timeDivider: false, durationDisplay: false, remainingTimeDisplay: false },
+          userActions: { hotkeys: true }
+        };
+        // SPA.js registers the player in Video.js. Fall back to the local copy if the CDN is unavailable.
+        await window.byCommon?.ready;
+        window.byCommon?.initVideo?.(PLAYER_ID, LIVE_OPTIONS);
+        const player = videojs.getPlayer(PLAYER_ID) ?? videojs(PLAYER_ID, LIVE_OPTIONS);
+
+        // ===== PLAYBACK RECOVERY =====
+        const offline = document.getElementById("offline");
+        const retry = document.getElementById("retry");
+        // Move focus to retry only if the viewer was using the controls that just disappeared.
+        player.on("error", () => {
+          const hadFocus = player.el().contains(document.activeElement);
+          offline.hidden = false;
+          player.el().inert = true;
+          if (hadFocus) retry.focus();
+        });
+        retry.addEventListener("click", () => {
+          offline.hidden = true;
+          player.el().inert = false;
+          // Request the playlist again on the same player, then restore keyboard control.
+          player.src(player.currentSource());
+          player.focus();
+        });
+      });
+    </script>
+  </body>
 </html>

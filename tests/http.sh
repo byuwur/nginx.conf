@@ -4,6 +4,7 @@ set -euo pipefail
 
 # ===== TEST FILES AND CLEANUP =====
 umask 022
+player=$(cd "$(dirname "$0")/../rtmp" && pwd)
 cd /var/www/rtmp-relay
 fixtures=()
 headers=$(mktemp)
@@ -37,6 +38,11 @@ check 200 ""
 check 302 rtmp/
 check 200 video-js.css
 check 200 video.min.js
+# A previous deployment could still return 200 with stale artwork.
+for file in byuwur.png studio.jpg; do
+    check 200 ".public/$file"
+    curl -fsS --max-time 4 "http://127.0.0.1/.public/$file" | cmp - "$player/$file"
+done
 check 405 "" TRACE
 check 403 "" TRACK
 

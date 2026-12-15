@@ -230,6 +230,8 @@ expected=404
 if [[ -s $stage/relay/hls.conf ]]; then
     player_asset video-js.css fa362aecd5c3248ab96dfb98a97644f1d0fcf851a97cc6f52f3fe0295778a1c6
     player_asset video.min.js e0827ebd05b58e45b8667a36a6764d6e07dec475b142bc371b56aca7476f026c
+    install -d -m 0755 "$web/.public"
+    install -C -m 0644 rtmp/byuwur.png rtmp/studio.jpg "$web/.public/"
     install -C -m 0644 "$stage/index.html" "$web/"
     expected=200
 fi
@@ -275,6 +277,10 @@ probe 200 http://127.0.0.1:8080/stat
 # An incomplete publish must reach PHP and be rejected, even when the relay is idle.
 probe 403 http://127.0.0.1:8080/rtmp/auth.php -d 'call=publish'
 probe "$expected" http://127.0.0.1/
+if [[ -s $stage/relay/hls.conf ]]; then
+    probe 200 http://127.0.0.1/.public/byuwur.png
+    probe 200 http://127.0.0.1/.public/studio.jpg
+fi
 # shellcheck disable=SC2016
 php -r 'exit(@fsockopen("127.0.0.1", (int) $argv[1]) ? 0 : 1);' "$port" || fail "RTMP port $port is unavailable."
 # Connect locally while verifying the public hostname presented to TLS clients.
