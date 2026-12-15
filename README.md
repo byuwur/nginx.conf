@@ -9,7 +9,7 @@ The target OVHcloud VPS has 2 vCPUs, 4 GB RAM, 40 GB storage, a 500 Mbps connect
 **The installer takes over the system NGINX configuration.** It saves the original main file once at `/etc/nginx/nginx.conf.pre-relay`. Existing sites in `sites-enabled` and `conf.d` will no longer load. Keep the checkout outside any web root.
 
 1. Choose a group name such as `group1`. Create a DNS A record for `group1.live.byuwur.co` pointing directly to this VPS. The listener is IPv4 only. Remove conflicting AAAA records.
-2. Open the required TCP ports below, including TCP 80 for Let's Encrypt.
+2. Allow TCP 80 for Let's Encrypt and 443 for HTTPS. If you use an OVHcloud firewall, allow the streaming ports there too. See [Firewall](#firewall).
 3. From this checkout, run `sudo bash install.sh`. Supply the group name and a certificate registration email if prompted. Enabling TLS accepts the Let's Encrypt subscriber agreement. At each port prompt, enter a custom port or press **Enter** to accept the number in brackets. A new installation defaults to **1935 for RTMP** and **1936 for RTMPS**. The installer skips the RTMPS prompt when that listener is disabled.
 4. Save the OBS settings from the terminal or run `cat ~/rtmp_credentials` as the same administrator.
 
@@ -28,7 +28,11 @@ The installer reuses installed packages and a versioned PHP-FPM socket. It insta
 
 ## Firewall
 
-Allow the actual SSH port before enabling [UFW](https://ubuntu.com/server/docs/how-to/security/firewalls/). Keep the SSH session open and test a second connection. Review existing rules and apply matching allowances in any OVHcloud network firewall. This example assumes SSH on 22 and all default relay features. Adjust 1935 and 1936 if you configured custom ports.
+When [UFW](https://ubuntu.com/server/docs/how-to/security/firewalls/) is installed, the installer adds an IPv4 allow rule for the `RTMP-Relay` application profile. It includes `RTMP_PORT` and, when `ENABLE_RTMPS=true`, `RTMPS_PORT`. Rerunning the installer updates that profile when the ports change. It leaves unrelated rules, SSH and the firewall's enabled state alone. Rules for inactive UFW take effect when you enable it.
+
+If you use a different firewall or the **OVHcloud network firewall**, allow the same ports there yourself. Keep 8080 private. Check for earlier deny rules and review any old manual allowances separately.
+
+For a new UFW setup, allow your actual SSH port before enabling the firewall. Keep your session open and test a second connection. This example assumes SSH on 22 and HTTPS enabled.
 
 ```sh
 sudo apt-get install -y ufw
@@ -37,13 +41,13 @@ sudo ufw default allow outgoing
 sudo ufw allow 22/tcp
 sudo ufw allow 80/tcp
 sudo ufw allow 443/tcp
-sudo ufw allow 1935/tcp
-sudo ufw allow 1936/tcp
+sudo bash install.sh
+sudo ufw app info RTMP-Relay
 sudo ufw enable
 sudo ufw status verbose
 ```
 
-Keep 8080 private. Port 80 serves HTTP and ACME challenges, 443 serves HTTPS, `RTMP_PORT` serves plain RTMP and `RTMPS_PORT` serves RTMPS. Omit unused ports. If all publishers use RTMPS and public RTMP playback is disabled, the plain RTMP port can stay closed externally. The TLS proxy still uses it on loopback.
+Port 80 serves HTTP and ACME challenges. Omit the rule for 443 if HTTPS is disabled. Turning off public RTMP playback still permits authenticated publishing on `RTMP_PORT`. To require encrypted publishing externally, restrict plain RTMP at the network firewall and leave loopback available for the TLS proxy.
 
 ## Configuration
 
@@ -69,7 +73,7 @@ Keep 8080 private. Port 80 serves HTTP and ACME challenges, 443 serves HTTPS, `R
 | `ENABLE_RTMPS`           | `true`           | Enable the [NGINX stream TLS proxy](https://nginx.org/en/docs/stream/ngx_stream_ssl_module.html) and prefer it for OBS. |
 | `CERTBOT_EMAIL`          | Empty            | Registration email for a new Let's Encrypt account when either TLS listener is enabled.                                 |
 
-Choose distinct TCP ports from 1024 to 65535 for active listeners. Port 8080 is reserved for internal requests. The installer checks for conflicts with other services before restarting NGINX.
+Choose distinct TCP ports from 1024 to 65535 for active listeners. Port 8080 is reserved for internal requests. The installer checks for conflicts with other services before changing UFW or restarting NGINX.
 
 Use 1–64 ASCII letters, digits, underscores or hyphens for the app and stream. The names `tests` and `__tests__` are reserved. Use positive integer rates and durations. Set the warning below the maximum, the recommendation at or below the maximum and the grace period to a multiple of the check interval.
 
@@ -137,6 +141,7 @@ At the key prompt, press **Enter** to keep the existing OBS key or type **yes** 
 | Edit settings                                        | `sudoedit /etc/stream-relay/.env`                                   |
 | Deploy the current checkout and settings without APT | `sudo bash install.sh apply`                                        |
 | Generate a new publishing key                        | `sudo bash install.sh rotate-key`                                   |
+| Check the streaming ports and UFW rules              | `sudo ufw app info RTMP-Relay` and `sudo ufw status verbose`        |
 | Validate the installed configuration                 | `sudo nginx -t`                                                     |
 | Check NGINX, the monitor and its PHP-FPM dependency  | `systemctl status nginx rtmp-relay 'php*-fpm.service'`              |
 | Inspect bitrate warnings and drops                   | `sudo journalctl -u rtmp-relay -n 30 --no-pager`                    |
@@ -166,7 +171,7 @@ sudo apt-get install -y --no-install-recommends ffmpeg
 sudo bash tests/relay.sh
 ```
 
-These tests cover permitted and forbidden files, encoded paths, ACME, response headers, internal endpoints, invalid credentials, alternative stream names, duplicate fields, competing publishers, simultaneous RTMP and HLS viewers, media types, warning and drop logs, and reconnection.
+These tests cover the UFW profile when present, permitted and forbidden files, encoded paths, ACME, response headers, internal endpoints, invalid credentials, alternative stream names, duplicate fields, competing publishers, simultaneous RTMP and HLS viewers, media types, warning and drop logs, and reconnection.
 
 ## License
 

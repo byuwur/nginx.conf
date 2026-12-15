@@ -114,9 +114,11 @@ check_port() {
 php render.php "$stage" "$action" "$fpm" "$credentials"
 read -r host port rtmps_port email < "$stage/settings"
 check_port "$port"
-# Check the TLS port only when the rendered listener is enabled.
+ports=$port
+# Check and advertise the TLS port only when the rendered listener is enabled.
 if [[ -s $stage/relay/rtmps.conf ]]; then
     check_port "$rtmps_port"
+    ports+=",$rtmps_port"
 fi
 # Preserve the first generated key if DNS or certificate setup needs a second attempt.
 if [[ ! -f $config ]]; then
@@ -199,6 +201,27 @@ fi
 
 # Validate the complete configuration with the requested modules and certificates in place.
 nginx -t -c "$stage/nginx.conf"
+
+# ===== STREAMING FIREWALL RULES =====
+# A named UFW profile lets port changes replace only the relay's allowances.
+# Leave firewall activation, SSH and the provider's network rules to the administrator.
+if command -v ufw >/dev/null; then
+    profile=/etc/ufw/applications.d/rtmp-relay
+    cat > "$stage/rtmp-relay" <<EOF
+[RTMP-Relay]
+title=RTMP relay
+description=Public streaming ports
+ports=$ports/tcp
+EOF
+    if ! cmp -s "$stage/rtmp-relay" "$profile"; then
+        install -m 0644 "$stage/rtmp-relay" "$profile"
+        ufw app update RTMP-Relay
+    fi
+    ufw allow from 0.0.0.0/0 to any app RTMP-Relay
+    echo "Configured UFW profile RTMP-Relay for TCP $ports. Check the OVHcloud firewall separately."
+else
+    echo "UFW is not installed. Allow TCP $ports in any host or OVHcloud firewall." >&2
+fi
 
 # ===== PUBLIC PLAYER =====
 # NGINX serves the installed copy. Deploy only the public assets from this checkout.

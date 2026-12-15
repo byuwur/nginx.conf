@@ -61,9 +61,15 @@ view() {
         -map 0:v -map 0:a -c copy -abort_on empty_output_stream -f null -
 }
 
-# ===== DEPLOYED SERVICES =====
+# ===== DEPLOYED SERVICES AND PORTS =====
 nginx -t
 systemctl is-active --quiet rtmp-relay
+if command -v ufw >/dev/null; then
+    ports=$port
+    if [[ -s /etc/nginx/relay/rtmps.conf ]]; then ports+=",$rtmps_port"; fi
+    ufw app info RTMP-Relay | grep -Eq "^[[:space:]]*$ports/tcp$" || fail "unexpected UFW streaming ports"
+    [[ $(ufw show added | grep -c '^ufw allow RTMP-Relay$') == 1 ]] || fail "missing or duplicate UFW rule"
+fi
 
 # ===== IDLE CHANNEL AND PUBLISH AUTHORIZATION =====
 # Fail early on a busy relay so an existing broadcast cannot mask an authentication failure.
