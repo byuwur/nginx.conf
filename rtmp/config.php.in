@@ -1,12 +1,17 @@
 <?php
+
 declare(strict_types=1);
 
+// render.php fills this template for the FPM callback and the CLI monitor.
+// Both processes use this file without opening the root-only .env.
 return [
-    "app" => "@RTMP_APP@",
-    "stream" => "@STREAM_NAME@",
-    "key_hash" => "@KEY_HASH@",
-    "interval" => @BITRATE_CHECK_INTERVAL@,
-    "warning_kbps" => @WARNING_BITRATE@,
-    "maximum_kbps" => @MAX_BITRATE@,
-    "sustain_seconds" => @BITRATE_GRACE_SECONDS@
+  "app" => "@RTMP_APP@",
+  "stream" => "@STREAM_NAME@",
+  "key_hash" => "@KEY_HASH@",
+
+  // Sampling and grace periods are seconds. Both limits cover total incoming kbps.
+  "interval" => @BITRATE_CHECK_INTERVAL@,
+  "warning_kbps" => @WARNING_BITRATE@,
+  "maximum_kbps" => @MAX_BITRATE@,
+  "sustain_seconds" => @BITRATE_GRACE_SECONDS@
 ];
