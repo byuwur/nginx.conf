@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-// ===== CONFIGURATION INPUT =====
+// ===== INSTALLER FILES =====
 /** Stop the CLI installer with a diagnostic that omits private values. */
 function fail(string $message): never
 {
@@ -10,6 +10,15 @@ function fail(string $message): never
   exit(1);
 }
 
+/** Abort staging on a failed or partial write, including writes to private files. */
+function writeFile(string $path, string $text): void
+{
+  if (file_put_contents($path, $text) !== strlen($text)) {
+    fail("Could not generate $path");
+  }
+}
+
+// ===== PRIVATE ENVIRONMENT =====
 /**
  * Read literal KEY=value lines, ignoring blank lines and full-line comments.
  * Reject duplicates and malformed entries by line number to avoid printing the key.
@@ -24,7 +33,6 @@ function readEnvironment(string $text): array
     if ($line === "" || str_starts_with($line, "#")) {
       continue;
     }
-    // Read an uppercase setting name and a literal value without whitespace or shell expansion.
     if (!preg_match('/^([A-Z_]+)=(\S*)$/D', $line, $match) || isset($values[$match[1]])) {
       fail("Invalid or duplicate setting on line " . ($i + 1));
     }
@@ -33,6 +41,30 @@ function readEnvironment(string $text): array
   return $values;
 }
 
+/**
+ * Preserve local comments and ordering, appending settings introduced by an upgrade.
+ * Pass only persistent settings so derived values such as HOST stay out of .env.
+ *
+ * @param array<string, string> $settings Validated values keyed by environment name.
+ */
+function renderEnvironment(string $text, array $settings): string
+{
+  $text = preg_replace_callback('/^[ \t]*([A-Z_]+)=.*$/m', function ($match) use (&$settings) {
+    $key = $match[1];
+    $line = "$key={$settings[$key]}";
+    unset($settings[$key]);
+    return $line;
+  }, $text);
+  if ($settings && $text !== "" && !str_ends_with($text, "\n")) {
+    $text .= "\n";
+  }
+  foreach ($settings as $key => $value) {
+    $text .= "$key=$value\n";
+  }
+  return $text;
+}
+
+// ===== INTERACTIVE SETTINGS =====
 /** Ask for a required value. Stop if standard input is closed or the answer is blank. */
 function prompt(string $message): string
 {
@@ -148,13 +180,15 @@ function environment(string $stage, bool $rotate): array
   if ($config["GROUP_NAME"] === "") {
     $config["GROUP_NAME"] = prompt("Group name under $base (example: group1)");
   }
-  $host = strtolower($config["GROUP_NAME"] . "." . $base);
+  $host = strtolower("{$config['GROUP_NAME']}.$base");
   if (!filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) {
     fail("Invalid GROUP_NAME or hostname");
   }
   // An existing certificate or production ACME account avoids the registration prompt.
-  if (($config["ENABLE_HTTPS"] === "true" || $config["ENABLE_RTMPS"] === "true")
-    && $email === "" && !is_file("/etc/letsencrypt/live/$host/fullchain.pem")
+  if (
+    ($config["ENABLE_HTTPS"] === "true" || $config["ENABLE_RTMPS"] === "true")
+    && $email === ""
+    && !is_file("/etc/letsencrypt/live/$host/fullchain.pem")
     && !glob("/etc/letsencrypt/accounts/acme-v02.api.letsencrypt.org/directory/*/regr.json")
   ) {
     $email = prompt("Let's Encrypt registration email (example: admin@$base)");
@@ -165,20 +199,7 @@ function environment(string $stage, bool $rotate): array
   }
 
   // ===== PRIVATE CONFIGURATION OUTPUT =====
-  // Keep local comments and ordering. Append any new settings when upgrading.
-  $missing = $defaults;
-  $text = preg_replace_callback('/^[ \t]*([A-Z_]+)=.*$/m', function ($m) use ($config, &$missing) {
-    unset($missing[$m[1]]);
-    return $m[1] . "=" . $config[$m[1]];
-  }, $text);
-  if ($missing && $text !== "" && !str_ends_with($text, "\n")) {
-    $text .= "\n";
-  }
-  foreach ($missing as $key => $_) {
-    $text .= "$key=" . $config[$key] . "\n";
-  }
-  writeFile("$stage/.env", $text);
-  // Derive the hostname on each run so it cannot drift from GROUP_NAME and BASE_DOMAIN.
+  writeFile("$stage/.env", renderEnvironment($text, $config));
   $config["HOST"] = $host;
   return $config;
 }

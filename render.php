@@ -9,14 +9,6 @@ if (PHP_SAPI !== "cli" || $argc !== 5) {
 require __DIR__ . "/environment.php";
 // === PHP ===
 
-/** Abort staging on a failed or partial write, including writes to the private credentials file. */
-function writeFile(string $path, string $text): void
-{
-  if (file_put_contents($path, $text) !== strlen($text)) {
-    fail("Could not generate $path");
-  }
-}
-
 // ===== INSTALLER INPUTS =====
 // install.sh owns the temporary directory. The credentials path is for display in the summary.
 [, $stage, $action, $fpm, $credentials] = $argv;
@@ -33,7 +25,7 @@ $rtmps = $config["ENABLE_RTMPS"] === "true";
 writeFile("$stage/settings", "$host $port {$config['CERTBOT_EMAIL']}\n");
 
 // ===== TEMPLATE VALUES =====
-// Only config.php.in uses the digest. The raw key stays out of every deployed template.
+// These values also apply to the public player. Keep the publishing key and its digest private.
 $values = [
   "@HOST@" => $host,
   "@FPM@" => $fpm,
@@ -41,12 +33,12 @@ $values = [
   "@STREAM_NAME@" => $name,
   "@RTMP_PORT@" => $port,
   "@PLAY@" => $play ? "allow" : "deny",
-  "@HLS@" => $hls ? "on" : "off",
-  "@KEY_HASH@" => hash("sha256", $config["RTMP_STREAM_KEY"])
+  "@HLS@" => $hls ? "on" : "off"
 ];
 foreach (["WARNING_BITRATE", "MAX_BITRATE", "BITRATE_GRACE_SECONDS", "BITRATE_CHECK_INTERVAL"] as $field) {
   $values["@$field@"] = $config[$field];
 }
+
 // ===== STAGED FILES =====
 // Map each output to its source. A disabled feature gets a zero-byte include so NGINX
 // can always load the same paths and install.sh can test which features are enabled.
@@ -59,7 +51,6 @@ $templates = [
   "relay/https.conf" => $https ? "tls/https.conf" : null,
   "relay/rtmps.conf" => $rtmps ? "tls/rtmps.conf" : null,
   "rtmp-relay.service" => "rtmp-relay.service",
-  "config.php" => "rtmp/config.php.in",
   "index.html" => "rtmp/index.html"
 ];
 foreach ($templates as $target => $source) {
@@ -67,10 +58,14 @@ foreach ($templates as $target => $source) {
   writeFile("$stage/$target", $text);
 }
 
+// Only the private PHP configuration receives the digest used by the FPM callback.
+$values["@KEY_HASH@"] = hash("sha256", $config["RTMP_STREAM_KEY"]);
+writeFile("$stage/config.php", strtr(file_get_contents(__DIR__ . "/rtmp/config.php.in"), $values));
+
 // ===== PRIVATE OBS AND PLAYBACK DETAILS =====
 // OBS assumes 1935 for plain RTMP. Always spell out the relay's RTMPS port.
-$rtmp = "rtmp://$host" . ($port === "1935" ? "" : ":$port") . "/$app";
-$web = ($https ? "https" : "http") . "://$host";
+$rtmp = $port === "1935" ? "rtmp://$host/$app" : "rtmp://$host:$port/$app";
+$web = $https ? "https://$host" : "http://$host";
 $server = $rtmps ? "rtmps://$host:1936/$app" : $rtmp;
 $summary = <<<TEXT
 ==================================================
