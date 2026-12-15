@@ -1,8 +1,16 @@
 #!/bin/bash
+# File: install.sh
+# Desc: Deploys the current checkout and private VPS settings to the system services.
+# Deps: Ubuntu, APT, systemd and the templates beside this script.
+# Copyright (c) 2026 Andrés Trujillo [Mateus] byUwUr
+
+# ===== INSTALLATION MODE =====
 set -Eeuo pipefail
 cd "$(dirname "$0")"
+# Report the failing line without echoing a command that might contain a credential.
 trap 'echo "Relay setup failed at line $LINENO." >&2' ERR
 
+# Stop before printing the connection summary.
 fail() {
     echo "$1" >&2
     exit 1
@@ -13,15 +21,19 @@ action=${1:-install}
 app=/usr/local/share/rtmp-relay
 config=/etc/stream-relay/.env
 web=/var/www/rtmp-relay
+# Only a full install can provision a new VPS or install missing packages.
 case "$action" in
     install) ;;
     apply|rotate-key) [[ -f $config ]] || fail "Run install.sh first." ;;
     *) fail "Usage: sudo bash install.sh [apply|rotate-key]" ;;
 esac
 
+# ===== ADMINISTRATOR AND PRIVATE FILES =====
+# Under sudo, HOME may belong to root. Resolve the invoking user's actual home.
 IFS=: read -r admin _ _ _ _ home _ < <(getent passwd "${SUDO_UID:-${SUDO_USER:-0}}")
 [[ $home == /* && -d $home ]] || fail "Cannot resolve the administrator's home directory."
 credentials=$home/rtmp_credentials
+# The staging directory holds the raw key until installation succeeds or aborts.
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 mkdir "$stage/relay"
@@ -34,8 +46,10 @@ elif [[ -f /etc/rtmp-relay/relay.ini ]]; then
     chmod 0600 /etc/rtmp-relay/relay.ini
 fi
 
-# Versioned PHP packages also work without the distribution metapackages.
+# ===== UBUNTU PACKAGES AND PHP-FPM =====
 updated=false
+
+# Install only missing packages. TLS may request a second batch using the same APT index.
 ensure_packages() {
     local package missing=()
     for package in "$@"; do
@@ -53,6 +67,7 @@ ensure_packages() {
     fi
 }
 
+# Print the newest compatible FPM version. The CLI can use a different version.
 fpm_version() {
     local binary
     for binary in /usr/sbin/php-fpm[0-9]*; do
@@ -64,6 +79,7 @@ fpm_version() {
 }
 
 packages=(nginx libnginx-mod-rtmp curl ca-certificates)
+# The CLI monitor needs SimpleXML. Match its extension to the CLI binary already on PATH.
 if ! command -v php >/dev/null || ! php -r 'exit(PHP_VERSION_ID < 80100 ? 1 : 0);'; then
     packages+=(php-cli php-xml)
 elif ! php -r 'exit(extension_loaded("simplexml") ? 0 : 1);'; then
@@ -80,8 +96,11 @@ version=$(fpm_version)
 fpm=php$version-fpm
 "/usr/sbin/php-fpm$version" -t
 
+# ===== CONFIGURATION CHECKS =====
+# Let PHP parse .env once. Only the hostname, port and Certbot email cross into Bash.
 php render.php "$stage" "$action" "$fpm" "$credentials"
 read -r host port email < "$stage/settings"
+# Preserve the first generated key if DNS or certificate setup needs a second attempt.
 if [[ ! -f $config ]]; then
     install -m 0600 "$stage/.env" "$config"
 fi
@@ -91,7 +110,8 @@ for file in rtmp/auth.php rtmp/monitor.php "$stage/config.php"; do
 done
 systemd-analyze verify "$stage/rtmp-relay.service"
 
-# Keep the existing Video.js release local. Verify downloads before serving them.
+# ===== PLAYER AND NGINX DEPLOYMENT HELPERS =====
+# Reuse a local Video.js file only if it matches the pinned SHA-256 digest.
 player_asset() {
     if [[ -f $web/$1 ]] && echo "$2  $web/$1" | sha256sum --check --status; then
         return
@@ -101,7 +121,8 @@ player_asset() {
     install -m 0644 "$stage/$1" "$web/"
 }
 
-# Only restart for changed files. A graceful reload can leave two publishing workers.
+# Validate the staged tree and the installed copy. Restart only when a file changed,
+# since a graceful reload can leave two workers accepting publishers at once.
 install_nginx() {
     local dir=$1 file target operation=start
     nginx -t -c "$dir/nginx.conf"
@@ -116,12 +137,16 @@ install_nginx() {
     systemctl "$operation" nginx
 }
 
+# ===== RUNTIME DIRECTORIES AND ORIGINAL CONFIGURATION =====
+# PHP and writable HLS segments live outside the public document root.
 install -d -m 0755 "$app" "$web" /etc/nginx/relay
 install -d -o www-data -g www-data -m 0750 /var/lib/nginx/hls
 if [[ ! -e /etc/nginx/nginx.conf.pre-relay ]]; then
     cp -p /etc/nginx/nginx.conf /etc/nginx/nginx.conf.pre-relay
 fi
 
+# ===== TLS CERTIFICATE AND RENEWAL =====
+# HTTPS and RTMPS share one certificate. Only RTMPS needs the stream module.
 services=("$fpm" nginx rtmp-relay.service)
 if [[ -s $stage/relay/https.conf || -s $stage/relay/rtmps.conf ]]; then
     packages=(certbot openssl)
@@ -131,7 +156,8 @@ if [[ -s $stage/relay/https.conf || -s $stage/relay/rtmps.conf ]]; then
     ensure_packages "${packages[@]}"
     live=/etc/letsencrypt/live/$host
     if [[ ! -s $live/fullchain.pem || ! -s $live/privkey.pem ]]; then
-        # Serve HTTP-01 from the protected webroot, including on first install.
+        # The first HTTP-01 challenge needs port 80 before the certificate exists.
+        # Keep the public security rules and leave the TLS and streaming includes empty.
         if [[ ! -f /etc/nginx/relay/site.conf ]]; then
             mkdir -p "$stage/bootstrap/relay"
             cp nginx.conf "$stage/bootstrap/"
@@ -153,7 +179,12 @@ if [[ -s $stage/relay/https.conf || -s $stage/relay/rtmps.conf ]]; then
     services+=(certbot.timer)
 fi
 
+# Validate the complete configuration with the requested modules and certificates in place.
 nginx -t -c "$stage/nginx.conf"
+
+# ===== PUBLIC PLAYER =====
+# NGINX serves the installed copy. Deploy only the public assets from this checkout.
+# With HLS disabled the empty routing include makes the root URL return 404.
 expected=404
 if [[ -s $stage/relay/hls.conf ]]; then
     player_asset video-js.css fa362aecd5c3248ab96dfb98a97644f1d0fcf851a97cc6f52f3fe0295778a1c6
@@ -162,6 +193,9 @@ if [[ -s $stage/relay/hls.conf ]]; then
     expected=200
 fi
 
+# ===== PHP AND SERVICE ACTIVATION =====
+# Compare files before copying. The long-running monitor reads config.php at startup,
+# and FPM may cache the callback or its configuration between requests.
 monitor=start
 pool=start
 if ! cmp -s "$stage/config.php" "$app/config.php" || ! cmp -s rtmp/auth.php "$app/auth.php"; then
@@ -171,31 +205,38 @@ fi
 if ! cmp -s rtmp/monitor.php "$app/monitor.php" || ! cmp -s "$stage/rtmp-relay.service" /etc/systemd/system/rtmp-relay.service; then
     monitor=restart
 fi
+# Keep .env root-only. The service account checks the key through the digest in config.php.
 install -C -m 0600 "$stage/.env" "$config"
 install -C -m 0644 rtmp/auth.php rtmp/monitor.php "$app/"
 install -C -m 0640 -g www-data "$stage/config.php" "$app/"
 install -C -m 0644 "$stage/rtmp-relay.service" /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable "$fpm" nginx rtmp-relay.service
+# The publish callback needs the FPM socket before NGINX can accept an encoder.
 systemctl "$pool" "$fpm"
 [[ -S /run/php/$fpm.sock ]] || fail "Missing PHP-FPM socket /run/php/$fpm.sock"
 install_nginx "$stage"
 systemctl "$monitor" rtmp-relay.service
 
-# Only advertise endpoints after checking the live listeners.
+# ===== SERVICE AND LISTENER CHECKS =====
 for service in "${services[@]}"; do
     systemctl is-active --quiet "$service" || fail "$service is inactive"
 done
+
+# Expect an HTTP status from the local listener. Pass remaining arguments to curl.
 probe() {
     local code
     code=$(curl --noproxy '*' --max-time 5 -sS -o /dev/null -w '%{http_code}' "${@:2}")
     [[ $code == "$1" ]] || fail "Expected HTTP $1 from $2, got $code."
 }
+
 probe 200 http://127.0.0.1:8080/stat
+# An incomplete publish must reach PHP and be rejected, even when the relay is idle.
 probe 403 http://127.0.0.1:8080/rtmp/auth.php -d 'call=publish'
 probe "$expected" http://127.0.0.1/
 # shellcheck disable=SC2016
 php -r 'exit(@fsockopen("127.0.0.1", (int) $argv[1]) ? 0 : 1);' "$port" || fail "RTMP port $port is unavailable."
+# Connect locally while verifying the public hostname presented to TLS clients.
 if [[ -s $stage/relay/https.conf ]]; then
     probe "$expected" "https://$host/" --resolve "$host:443:127.0.0.1"
 fi
@@ -204,7 +245,9 @@ if [[ -s $stage/relay/rtmps.conf ]]; then
         -verify_hostname "$host" -verify_return_error </dev/null >/dev/null || fail "RTMPS TLS check failed."
 fi
 
-# Write as the administrator so even a symlink in their home cannot redirect a root write.
+# ===== PRIVATE CONNECTION DETAILS =====
+# Replace the credentials file as its owner so a home-directory symlink cannot redirect a root write.
+# A temporary file in the same directory keeps the old copy intact until the rename.
 # shellcheck disable=SC2016
 runuser -u "$admin" -- bash -ec '
     tmp=$(mktemp "$1/.rtmp_credentials.XXXXXXXX")
@@ -212,6 +255,7 @@ runuser -u "$admin" -- bash -ec '
     cat > "$tmp"
     mv -fT "$tmp" "$1/rtmp_credentials"
 ' _ "$home" < "$stage/credentials"
+# Keep the raw key out of redirected output, including unattended install logs.
 if [[ -t 1 ]]; then
     cat "$stage/credentials"
 else

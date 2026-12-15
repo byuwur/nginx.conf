@@ -49,24 +49,24 @@ Keep 8080 private. Port 80 serves HTTP and ACME challenges, 443 serves HTTPS, `R
 
 [.env.example](.env.example) documents the defaults. Use one unquoted `KEY=value` per line and put comments on their own lines starting with `#`. The installer never sources the file or reads or changes `.bashrc`. It rejects duplicate, unknown and invalid settings. Empty optional fields use the defaults. An explicit `false` stays disabled. Legacy `0` and `1` flags and the earlier `SUBDOMAIN` spelling for `GROUP_NAME` are accepted.
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `GROUP_NAME` | Required | DNS prefix, e.g. `group1`. Dotted prefixes work too. |
-| `BASE_DOMAIN` | `live.byuwur.co` | The hostname is `GROUP_NAME.BASE_DOMAIN`. |
-| `RTMP_APP` | `tv` | Single RTMP application and first HLS path component. |
-| `STREAM_NAME` | `stream` | Only permitted stream name. |
-| `RTMP_STREAM_KEY` | Generated | 32 random bytes encoded as 64 hexadecimal characters. Preserve it on updates. |
-| `RTMP_PORT` | `1935` | TCP port from 1024 to 65535, excluding 1936 and 8080. |
-| `RECOMMENDED_BITRATE` | `6000` | Suggested OBS video rate in kbps. |
-| `WARNING_BITRATE` | `7000` | Log when the combined incoming rate reaches this many kbps. |
-| `MAX_BITRATE` | `8000` | Sustained total rate limit in kbps. |
-| `BITRATE_GRACE_SECONDS` | `15` | Consecutive seconds above the maximum before disconnection. |
-| `BITRATE_CHECK_INTERVAL` | `5` | Seconds between incoming byte counter samples. |
-| `ENABLE_HLS` | `true` | Generate HLS and serve the player, playlist and segments. |
-| `ENABLE_RTMP_PLAYBACK` | `true` | Allow public RTMP playback. Publishing still requires a key. |
-| `ENABLE_HTTPS` | `true` | Enable HTTPS and prefer it for the player and HLS. HTTP stays available. |
-| `ENABLE_RTMPS` | `true` | Enable the [NGINX stream TLS proxy](https://nginx.org/en/docs/stream/ngx_stream_ssl_module.html) and prefer it for OBS. |
-| `CERTBOT_EMAIL` | Empty | Registration email for a new Let's Encrypt account when either TLS listener is enabled. |
+| Variable                 | Default          | Meaning                                                                                                                 |
+| ------------------------ | ---------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `GROUP_NAME`             | Required         | DNS prefix, e.g. `group1`. Dotted prefixes work too.                                                                    |
+| `BASE_DOMAIN`            | `live.byuwur.co` | The hostname is `GROUP_NAME.BASE_DOMAIN`.                                                                               |
+| `RTMP_APP`               | `tv`             | Single RTMP application and first HLS path component.                                                                   |
+| `STREAM_NAME`            | `stream`         | Only permitted stream name.                                                                                             |
+| `RTMP_STREAM_KEY`        | Generated        | 32 random bytes encoded as 64 hexadecimal characters. Preserve it on updates.                                           |
+| `RTMP_PORT`              | `1935`           | TCP port from 1024 to 65535, excluding 1936 and 8080.                                                                  |
+| `RECOMMENDED_BITRATE`    | `6000`           | Suggested OBS video rate in kbps.                                                                                       |
+| `WARNING_BITRATE`        | `7000`           | Log when the combined incoming rate reaches this many kbps.                                                             |
+| `MAX_BITRATE`            | `8000`           | Sustained total rate limit in kbps.                                                                                     |
+| `BITRATE_GRACE_SECONDS`  | `15`             | Consecutive seconds above the maximum before disconnection.                                                             |
+| `BITRATE_CHECK_INTERVAL` | `5`              | Seconds between incoming byte counter samples.                                                                          |
+| `ENABLE_HLS`             | `true`           | Generate HLS and serve the player, playlist and segments.                                                               |
+| `ENABLE_RTMP_PLAYBACK`   | `true`           | Allow public RTMP playback. Publishing still requires a key.                                                            |
+| `ENABLE_HTTPS`           | `true`           | Enable HTTPS and prefer it for the player and HLS. HTTP stays available.                                                |
+| `ENABLE_RTMPS`           | `true`           | Enable the [NGINX stream TLS proxy](https://nginx.org/en/docs/stream/ngx_stream_ssl_module.html) and prefer it for OBS. |
+| `CERTBOT_EMAIL`          | Empty            | Registration email for a new Let's Encrypt account when either TLS listener is enabled.                                 |
 
 Use 1–64 ASCII letters, digits, underscores or hyphens for the app and stream. The names `tests` and `__tests__` are reserved. Use positive integer rates and durations. Set the warning below the maximum, the recommendation at or below the maximum and the grace period to a multiple of the check interval.
 
@@ -76,34 +76,63 @@ On an upgrade without a private `.env`, the installer imports an existing `/etc/
 
 In **Settings → Stream**, select **Custom**, leave account authentication off and copy the **OBS Server** and **OBS Stream Key** lines from the credentials file. Use H.264, CBR at 6000 kbps, two-second keyframes and AAC at 128 or 160 kbps. The stream key has the form `stream?token=<private key>`. Keep it out of playback URLs, screenshots and logs. Plain RTMP sends credentials in cleartext. Prefer RTMPS.
 
-| Default connection | Example |
-| --- | --- |
-| OBS server | `rtmps://group1.live.byuwur.co:1936/tv` |
-| Plain RTMP server | `rtmp://group1.live.byuwur.co/tv` |
-| Web player | `https://group1.live.byuwur.co/` |
-| RTMP playback | `rtmp://group1.live.byuwur.co/tv/stream` |
-| HLS playback | `https://group1.live.byuwur.co/tv/stream/index.m3u8` |
+| Default connection | Example                                              |
+| ------------------ | ---------------------------------------------------- |
+| OBS server         | `rtmps://group1.live.byuwur.co:1936/tv`              |
+| Plain RTMP server  | `rtmp://group1.live.byuwur.co/tv`                    |
+| Web player         | `https://group1.live.byuwur.co/`                     |
+| RTMP playback      | `rtmp://group1.live.byuwur.co/tv/stream`             |
+| HLS playback       | `https://group1.live.byuwur.co/tv/stream/index.m3u8` |
 
 Plain playback also works by IPv4 at `rtmp://SERVER_IP/tv/stream` and `http://SERVER_IP/tv/stream/index.m3u8`. Viewers need no credentials. There is no viewer quota. Each viewer consumes roughly the full incoming bitrate plus overhead, subject to network, connection and file descriptor capacity.
 
 HLS targets two-second fragments and a ten-second playlist. Keyframe spacing affects latency. Wait a few seconds after publishing. Missing media returns 404. NGINX cleans up old segments under `/var/lib/nginx/hls` automatically, so a short playback window can remain after disconnect.
 
+## How the relay works
+
+### From checkout to running services
+
+[`install.sh`](install.sh) runs [`render.php`](render.php) with PHP CLI. [`environment.php`](environment.php) reads `/etc/stream-relay/.env`, fills missing values from [`.env.example`](.env.example) and validates the settings. The renderer replaces placeholders such as `@RTMP_PORT@` in a temporary directory. Disabled features get empty NGINX includes so the same main configuration works on every VPS.
+
+| What to change                              | Source in this checkout                                                                                        | Installed location                                                         |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Worker, HTTP security and public routes     | [nginx.conf](nginx.conf), [site.conf](site.conf), [rtmp/hls.conf](rtmp/hls.conf)                               | `/etc/nginx/nginx.conf` and `/etc/nginx/relay/`                            |
+| RTMP application and private HTTP endpoints | [rtmp.conf](rtmp.conf), [rtmp/site.conf](rtmp/site.conf)                                                       | `/etc/nginx/relay/rtmp.conf` and `local.conf`                              |
+| TLS listeners and certificate renewal       | [tls/https.conf](tls/https.conf), [tls/rtmps.conf](tls/rtmps.conf), [tls/renew.sh](tls/renew.sh)               | `/etc/nginx/relay/` and `/etc/letsencrypt/renewal-hooks/deploy/rtmp-relay` |
+| Publishing checks and bitrate limits        | [rtmp/config.php.in](rtmp/config.php.in), [rtmp/auth.php](rtmp/auth.php), [rtmp/monitor.php](rtmp/monitor.php) | `/usr/local/share/rtmp-relay/`                                             |
+| Monitor startup and permissions             | [rtmp-relay.service](rtmp-relay.service)                                                                       | `/etc/systemd/system/rtmp-relay.service`                                   |
+| Player | [rtmp/index.html](rtmp/index.html) | `/var/www/rtmp-relay/index.html` |
+
+### From OBS to viewers
+
+1. OBS connects over RTMP or RTMPS. The TLS proxy forwards decrypted traffic to the same RTMP listener on loopback.
+2. NGINX sends each publish request to PHP-FPM through the local HTTP server. PHP checks the application, stream name and supplied key against the settings in `config.php`. The generated file contains a SHA-256 digest, so the callback can authenticate publishers without reading `.env`.
+3. The RTMP worker accepts the first authorized publisher and rejects competing ones. It forwards the original media to RTMP viewers and writes a rolling HLS playlist and segments for HTTP viewers.
+4. The monitor polls `/stat` for the current publisher's incoming bytes. If the rate stays above the limit for the entire grace period, it requests a drop for that client ID. A new connection starts with a fresh measurement.
+
 ## Maintenance
 
-Use the same administrator and checkout for maintenance. Back up the private configuration securely.
+Use the same administrator and checkout for maintenance. Back up the private configuration securely. For a routine update with dependencies already installed, run both steps from the checkout.
 
-| Task | Command |
-| --- | --- |
-| Display connection details privately | `cat ~/rtmp_credentials` |
-| Edit settings | `sudoedit /etc/stream-relay/.env` |
-| Reapply without APT | `sudo bash install.sh apply` |
-| Generate a new publishing key | `sudo bash install.sh rotate-key` |
-| Update the checkout and install missing packages | `git pull --ff-only && sudo bash install.sh` |
-| Validate the installed configuration | `sudo nginx -t` |
-| Check NGINX, the monitor and its PHP-FPM dependency | `systemctl status nginx rtmp-relay 'php*-fpm.service'` |
-| Inspect bitrate warnings and drops | `sudo journalctl -u rtmp-relay -n 30 --no-pager` |
-| Inspect rejected publishes | `sudo tail -n 30 /var/log/nginx/error.log` |
-| Check TLS renewal | `systemctl status certbot.timer` and `sudo certbot renew --dry-run` |
+```sh
+git pull --ff-only && sudo bash install.sh apply
+```
+
+Git updates the checkout. The installer deploys the files listed above. Keep server-specific changes in `/etc/stream-relay/.env` because the next run replaces edits to generated files. A player-only update leaves NGINX running. Refresh the browser to see it.
+
+**Schedule changes to NGINX templates between broadcasts.** The installer compares generated files byte for byte. Even a comment change in an active NGINX configuration triggers a restart and disconnects current clients.
+
+| Task                                                 | Command                                                             |
+| ---------------------------------------------------- | ------------------------------------------------------------------- |
+| Display connection details privately                 | `cat ~/rtmp_credentials`                                            |
+| Edit settings                                        | `sudoedit /etc/stream-relay/.env`                                   |
+| Deploy the current checkout and settings without APT | `sudo bash install.sh apply`                                        |
+| Generate a new publishing key                        | `sudo bash install.sh rotate-key`                                   |
+| Validate the installed configuration                 | `sudo nginx -t`                                                     |
+| Check NGINX, the monitor and its PHP-FPM dependency  | `systemctl status nginx rtmp-relay 'php*-fpm.service'`              |
+| Inspect bitrate warnings and drops                   | `sudo journalctl -u rtmp-relay -n 30 --no-pager`                    |
+| Inspect rejected publishes                           | `sudo tail -n 30 /var/log/nginx/error.log`                          |
+| Check TLS renewal                                    | `systemctl status certbot.timer` and `sudo certbot renew --dry-run` |
 
 Reapplying preserves the key. Rotation changes authorization on the next publish and leaves an active stream connected. Replace the OBS key before reconnecting. If enabling a feature requires missing packages, run the full installer.
 

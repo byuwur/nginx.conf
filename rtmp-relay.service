@@ -1,13 +1,20 @@
+# ===== MONITOR STARTUP =====
+# Start the relay services first. The monitor can recover if statistics are briefly unavailable.
 [Unit]
 Description=RTMP publisher bitrate monitor for @HOST@
 After=nginx.service @FPM@.service
 Wants=nginx.service @FPM@.service
 
 [Service]
+# The monitor reads the same generated config.php as the publish callback.
 User=www-data
 ExecStart=/usr/bin/php /usr/local/share/rtmp-relay/monitor.php
 Restart=on-failure
 RestartSec=5
+
+# ===== PROCESS RESTRICTIONS =====
+# The monitor needs read access to its files and IPv4 for the loopback HTTP endpoints.
+# Keep the administrator's home and credentials outside the service's view.
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
